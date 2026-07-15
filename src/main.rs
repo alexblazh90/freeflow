@@ -114,11 +114,11 @@ fn worker(rx: mpsc::Receiver<Cmd>) {
                             Mode::Hold => island::HOLD,
                         });
                         log::info!("запись началась");
-                        sound::start(cfg.sounds);
+                        sound::start(&cfg);
                     }
                     Err(e) => {
                         log::error!("не удалось начать запись: {e}");
-                        sound::error(cfg.sounds);
+                        sound::error(&cfg);
                         island::set_state(island::ERROR);
                     }
                 }
@@ -152,7 +152,7 @@ fn process(recording: &audio::Recording, cfg: &config::Config) {
         Ok(w) => w,
         Err(e) => {
             log::error!("не удалось собрать WAV: {e}");
-            sound::error(cfg.sounds);
+            sound::error(cfg);
             return;
         }
     };
@@ -162,17 +162,17 @@ fn process(recording: &audio::Recording, cfg: &config::Config) {
             log::info!("распознано: {} симв.", clean.chars().count());
             insert::insert(&clean, cfg);
             history::append(&raw, &clean);
-            sound::done(cfg.sounds);
+            sound::done(cfg);
             island::set_state(island::READY);
         }
         Ok(_) => {
             log::info!("пустой результат распознавания");
-            sound::error(cfg.sounds);
+            sound::error(cfg);
             island::set_state(island::ERROR);
         }
         Err(e) => {
             log::error!("ошибка распознавания: {e}");
-            sound::error(cfg.sounds);
+            sound::error(cfg);
             island::set_state(island::ERROR);
         }
     }

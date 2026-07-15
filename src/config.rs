@@ -20,6 +20,9 @@ pub struct Config {
     pub dictionary: Vec<String>,
     #[serde(default = "d_true")]
     pub sounds: bool,
+    /// Sound pack folder name under assets/sounds; "default" = the root pack.
+    #[serde(default = "d_sound_pack")]
+    pub sound_pack: String,
     #[serde(default = "d_min_record")]
     pub min_record_ms: u64,
 }
@@ -63,6 +66,7 @@ fn d_asr_url() -> String { "https://api.groq.com/openai/v1".into() }
 fn d_asr_model() -> String { "whisper-large-v3-turbo".into() }
 fn d_llm_model() -> String { "llama-3.3-70b-versatile".into() }
 fn d_insert_mode() -> String { "paste".into() }
+fn d_sound_pack() -> String { "default".into() }
 fn d_true() -> bool { true }
 fn d_min_record() -> u64 { 350 }
 fn d_restore_delay() -> u64 { 300 }
@@ -87,6 +91,7 @@ impl Default for Config {
             insert: Insert::default(),
             dictionary: Vec::new(),
             sounds: true,
+            sound_pack: d_sound_pack(),
             min_record_ms: d_min_record(),
         }
     }
@@ -104,6 +109,29 @@ impl Llm {
 pub fn config_dir() -> PathBuf {
     let base = std::env::var("APPDATA").unwrap_or_else(|_| ".".into());
     PathBuf::from(base).join("freeflow")
+}
+
+/// FreeFlow project root, found by walking up from the running exe until we hit
+/// a folder that looks like the root (has launch-freeflow.vbs or assets/). Works
+/// whether the exe sits in target/<profile>/ or was relocated next to the root.
+pub fn app_root() -> PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        for dir in exe.ancestors() {
+            if dir.join("launch-freeflow.vbs").exists() || dir.join("assets").is_dir() {
+                return dir.to_path_buf();
+            }
+        }
+        // Fallback to the historical fixed layout: exe → profile → target → root.
+        if let Some(root) = exe.ancestors().nth(3) {
+            return root.to_path_buf();
+        }
+    }
+    PathBuf::from(".")
+}
+
+/// assets/ folder shipped alongside the app (sounds, lottie, fonts, island).
+pub fn assets_dir() -> PathBuf {
+    app_root().join("assets")
 }
 
 pub fn config_path() -> PathBuf {
