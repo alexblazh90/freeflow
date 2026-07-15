@@ -4,16 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FreeFlow</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%2317171b'/><circle cx='16' cy='16' r='7' fill='%23f5911e'/></svg>">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%231a1a1a'/><circle cx='16' cy='16' r='7' fill='%23a26ec1'/></svg>">
 
 <style>
+  /* Wispr Flow design tokens (see assets/DESIGN-NOTES.md) */
+  @font-face{font-family:'Figtree';src:url('/assets/fonts/Figtree-VariableFont_wght.ttf') format('truetype-variations');font-weight:300 900;font-display:swap}
+  @font-face{font-family:'Manrope';src:url('/assets/fonts/Manrope-VariableFont_wght.ttf') format('truetype-variations');font-weight:300 800;font-display:swap}
   :root{
-    --bg:#17171b; --panel:#222228; --panel2:#2b2b33; --line:#34343c;
-    --text:#e8e8ea; --muted:#9a9aa4; --accent:#f5911e; --accent2:#ffb457;
-    --danger:#ef5350; --ok:#4caf82;
+    --bg:#1a1a1a; --panel:#292928; --panel2:#333331; --line:#464544;
+    --text:#ededea; --muted:#9d9c98; --accent:#a26ec1; --accent2:#c48fdf;
+    --danger:#f87171; --ok:#34d399;
   }
   *{box-sizing:border-box}
-  body{margin:0;font-family:"Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--text);font-size:15px}
+  body{margin:0;font-family:'Figtree','Segoe UI',system-ui,sans-serif;background:var(--bg);color:var(--text);font-size:15px}
   header{display:flex;align-items:center;gap:20px;padding:16px 24px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:5}
   .logo{font-weight:700;font-size:18px;display:flex;align-items:center;gap:8px}
   .logo .dot{color:var(--accent)}
@@ -28,7 +31,7 @@
   .toolbar{display:flex;gap:10px;margin-bottom:16px}
   button.btn{background:var(--panel2);border:1px solid var(--line);color:var(--text);padding:9px 16px;border-radius:9px;cursor:pointer;font-size:14px}
   button.btn:hover{border-color:var(--muted)}
-  button.btn.accent{background:var(--accent);border-color:var(--accent);color:#231400;font-weight:600}
+  button.btn.accent{background:var(--accent);border-color:var(--accent);color:#1a1a1a;font-weight:600}
   button.btn.accent:hover{background:var(--accent2)}
   button.btn.ghost{background:none}
   .entry{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:12px;display:flex;gap:14px}
@@ -55,7 +58,7 @@
   .hkcap{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
   .hk-pill{display:inline-flex;align-items:center;gap:4px;min-height:44px;min-width:200px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 14px;cursor:pointer;color:var(--text);font-size:14px}
   .hk-pill:hover{border-color:var(--muted)}
-  .hk-pill.capturing{border-color:var(--accent);box-shadow:0 0 0 3px rgba(245,145,30,.16)}
+  .hk-pill.capturing{border-color:var(--accent);box-shadow:0 0 0 3px rgba(162,110,193,.22)}
   .hk-pill .ph{color:var(--muted)}
   .kbd{display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:28px;padding:0 9px;background:var(--panel2);border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;font-size:13px;font-weight:600}
   .hk-plus{color:var(--muted);font-size:12px;margin:0 2px}
@@ -134,7 +137,17 @@
         <input type="number" id="s_min" min="0" step="50">
       </div>
     </div>
-    <div class="field check"><input type="checkbox" id="s_sounds"><label style="margin:0">Звуки (писк старт/готово/ошибка)</label></div>
+    <div class="field check"><input type="checkbox" id="s_sounds"><label style="margin:0">Звуки (старт / готово / ошибка)</label></div>
+    <div class="field">
+      <label>Набор звуков</label>
+      <div class="hkrow">
+        <select id="s_soundpack" style="max-width:210px"></select>
+        <span class="mk" style="cursor:default;color:var(--muted)">Проверить:</span>
+        <button type="button" class="btn ghost" onclick="testSound('start')">▶ старт</button>
+        <button type="button" class="btn ghost" onclick="testSound('stop')">▶ готово</button>
+        <button type="button" class="btn ghost" onclick="testSound('error')">▶ ошибка</button>
+      </div>
+    </div>
     <div class="save-row">
       <button class="btn accent" onclick="saveSettings()">Сохранить</button>
       <button class="btn" onclick="restartApp()">↻ Перезапустить FreeFlow</button>
@@ -315,6 +328,9 @@ async function loadConfig(){
   $('#s_mode').value = (cfg.insert&&cfg.insert.mode)||'paste';
   $('#s_min').value = cfg.min_record_ms||350;
   $('#s_sounds').checked = cfg.sounds!==false;
+  const packs = (await (await fetch('/api/sound-packs')).json()).packs||['default'];
+  const curPack = cfg.sound_pack||'default';
+  $('#s_soundpack').innerHTML = packs.map(p=>`<option ${p===curPack?'selected':''}>${p}</option>`).join('');
   dict = Array.isArray(cfg.dictionary)?cfg.dictionary.slice():[];
   renderDict();
   const models = (await (await fetch('/api/ollama-models')).json()).models||[];
@@ -329,13 +345,17 @@ async function saveSettings(){
   if(!hk){ alert('Задай горячую клавишу.'); return; }
   const patch={
     hotkey:hk, record_mode:$('#s_recmode').value, language:$('#s_lang').value,
-    sounds:$('#s_sounds').checked, min_record_ms:parseInt($('#s_min').value)||350,
+    sounds:$('#s_sounds').checked, sound_pack:$('#s_soundpack').value,
+    min_record_ms:parseInt($('#s_min').value)||350,
     insert:{mode:$('#s_mode').value},
     llm:{enabled:$('#s_llm').checked, model:$('#s_llm_model').value},
   };
   await fetch('/api/config',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(patch)});
   $('#setStatus').textContent='Сохранено (применится со следующей надиктовки; клавиша — после перезапуска)';
   setTimeout(()=>$('#setStatus').textContent='',5000);
+}
+async function testSound(which){
+  await fetch('/api/test-sound',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pack:$('#s_soundpack').value,which})});
 }
 async function restartApp(){
   $('#setStatus').textContent='Перезапускаю…';

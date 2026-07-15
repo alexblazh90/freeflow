@@ -7,10 +7,11 @@ import json
 import os
 import subprocess
 import urllib.request
+import winsound
 from pathlib import Path
 
 from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response
 
 APPDATA = os.environ.get("APPDATA", ".")
 CFG_DIR = Path(APPDATA) / "freeflow"
@@ -18,8 +19,23 @@ CFG_PATH = CFG_DIR / "config.json"
 HISTORY_PATH = CFG_DIR / "history.jsonl"
 HTML_PATH = Path(__file__).parent / "dashboard.html"
 ROOT = Path(__file__).resolve().parent.parent  # FreeFlow/
+SOUNDS_DIR = ROOT / "assets" / "sounds"
+FONTS_DIR = ROOT / "assets" / "fonts"
 
 router = APIRouter()
+
+
+def resolve_sound(pack: str, which: str) -> Path | None:
+    """Mirror src/sound.rs resolution: chosen pack, then root, then notifv2 for error."""
+    base = SOUNDS_DIR if pack in ("", "default") else SOUNDS_DIR / pack
+    names = {"start": "dictation-start.wav", "stop": "dictation-stop.wav", "error": "error.wav"}
+    fname = names.get(which)
+    if not fname:
+        return None
+    cands = [base / fname, SOUNDS_DIR / fname]
+    if which == "error":
+        cands += [SOUNDS_DIR / "notifv2" / "error.wav", SOUNDS_DIR / "Notification.wav"]
+    return next((c for c in cands if c.exists()), None)
 
 
 def read_config() -> dict:
@@ -103,6 +119,32 @@ async def api_config_put(req: Request):
     deep_merge(cfg, patch)
     write_config(cfg)
     return {"ok": True}
+
+
+@router.get("/api/sound-packs")
+def api_sound_packs():
+    packs = ["default"]
+    if SOUNDS_DIR.exists():
+        packs += sorted(d.name for d in SOUNDS_DIR.iterdir() if d.is_dir())
+    return {"packs": packs}
+
+
+@router.post("/api/test-sound")
+async def api_test_sound(req: Request):
+    body = await req.json()
+    path = resolve_sound(body.get("pack", "default"), body.get("which", "start"))
+    if not path:
+        return {"ok": False}
+    winsound.PlaySound(str(path), winsound.SND_FILENAME | winsound.SND_ASYNC)
+    return {"ok": True}
+
+
+@router.get("/assets/fonts/{name}")
+def api_font(name: str):
+    p = FONTS_DIR / name
+    if p.suffix == ".ttf" and p.exists():
+        return FileResponse(p, media_type="font/ttf")
+    return Response(status_code=404)
 
 
 @router.get("/api/ollama-models")
