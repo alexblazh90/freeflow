@@ -31,8 +31,14 @@ fn paste(text: &str, cfg: &Config) {
         type_unicode(text);
         return;
     }
-    // Let the target app observe the new clipboard before Ctrl+V.
+    // Let the target app observe the new clipboard, then confirm our text is
+    // actually there before pasting — a clipboard manager may have raced us.
+    // Re-set once if it doesn't match, so Ctrl+V never pastes someone else's text.
     sleep(Duration::from_millis(30));
+    if get_clipboard().as_deref() != Some(text) {
+        let _ = set_clipboard(text);
+        sleep(Duration::from_millis(30));
+    }
     send_ctrl_v();
 
     if let Some(prev) = saved {

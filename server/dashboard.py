@@ -3,6 +3,7 @@
 Mounted onto the same local server as Whisper, so http://127.0.0.1:8123/ opens
 everything in one place — no config files by hand.
 """
+import asyncio
 import json
 import os
 import subprocess
@@ -12,6 +13,10 @@ from pathlib import Path
 
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
+
+# Serializes all history-file writes (append/delete/clear) so the app's appends
+# never race the panel's edits — the server is the single writer.
+HISTORY_LOCK = asyncio.Lock()
 
 APPDATA = os.environ.get("APPDATA", ".")
 CFG_DIR = Path(APPDATA) / "freeflow"
@@ -86,24 +91,42 @@ def api_history():
     return {"entries": entries, "count": len(entries), "words": words}
 
 
+@router.post("/api/history/append")
+async def api_history_append(req: Request):
+    """Single append path for the Rust app, serialized against panel edits."""
+    body = await req.json()
+    entry = {
+        "ts": body.get("ts") or "",
+        "raw": body.get("raw", ""),
+        "clean": body.get("clean", ""),
+    }
+    async with HISTORY_LOCK:
+        CFG_DIR.mkdir(parents=True, exist_ok=True)
+        with HISTORY_PATH.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    return {"ok": True}
+
+
 @router.post("/api/history/delete")
 async def api_history_delete(req: Request):
     body = await req.json()
     ts, clean = body.get("ts"), body.get("clean")
-    kept, removed = [], False
-    for e in read_history():
-        if not removed and e.get("ts") == ts and e.get("clean") == clean:
-            removed = True
-            continue
-        kept.append(json.dumps(e, ensure_ascii=False))
-    HISTORY_PATH.write_text(("\n".join(kept) + "\n") if kept else "", encoding="utf-8")
+    async with HISTORY_LOCK:
+        kept, removed = [], False
+        for e in read_history():
+            if not removed and e.get("ts") == ts and e.get("clean") == clean:
+                removed = True
+                continue
+            kept.append(json.dumps(e, ensure_ascii=False))
+        HISTORY_PATH.write_text(("\n".join(kept) + "\n") if kept else "", encoding="utf-8")
     return {"ok": True, "removed": removed}
 
 
 @router.post("/api/history/clear")
-def api_history_clear():
-    if HISTORY_PATH.exists():
-        HISTORY_PATH.write_text("", encoding="utf-8")
+async def api_history_clear():
+    async with HISTORY_LOCK:
+        if HISTORY_PATH.exists():
+            HISTORY_PATH.write_text("", encoding="utf-8")
     return {"ok": True}
 
 

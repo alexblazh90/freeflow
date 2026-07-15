@@ -34,6 +34,11 @@ pub struct Config {
     pub island_renderer: String,
     #[serde(default = "d_min_record")]
     pub min_record_ms: u64,
+    /// Pre-roll: keep this many ms of audio captured BEFORE the hotkey so the
+    /// first word isn't clipped. 0 = off (mic opens only while recording).
+    /// Any value > 0 keeps the mic open continuously (audio stays in RAM).
+    #[serde(default)]
+    pub pre_roll_ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -137,6 +142,7 @@ impl Default for Config {
             sound_pack: d_sound_pack(),
             island_renderer: d_island_renderer(),
             min_record_ms: d_min_record(),
+            pre_roll_ms: 0,
         }
     }
 }

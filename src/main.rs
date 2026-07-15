@@ -112,7 +112,7 @@ struct Session {
 /// The config + foreground app are snapshotted at Begin; the dashboard's changes
 /// therefore apply to the NEXT recording, never mid-flight.
 fn worker(rx: mpsc::Receiver<Cmd>) {
-    let mut rec = audio::Recorder::new();
+    let mut rec = audio::Recorder::new(config::load().pre_roll_ms);
     let mut session: Option<Session> = None;
     for cmd in rx {
         match cmd {
@@ -153,6 +153,14 @@ fn worker(rx: mpsc::Receiver<Cmd>) {
                     cfg: config::load(),
                     app: None,
                 });
+                // Mic died mid-recording (e.g. USB headset unplugged) → don't send
+                // a broken/partial clip to ASR; surface an error instead.
+                if audio::mic_failed() {
+                    log::error!("микрофон отвалился во время записи");
+                    sound::error(&cfg);
+                    island::set_state(island::ERROR);
+                    continue;
+                }
                 if recording.duration_ms() < cfg.min_record_ms {
                     log::info!("слишком коротко ({} мс), пропуск", recording.duration_ms());
                     island::set_state(island::READY);
@@ -196,7 +204,7 @@ fn process(recording: &audio::Recording, cfg: &config::Config, app: Option<&str>
             let clean = snippets::expand(&cleaned, &cfg.snippets);
             log::info!("распознано: {} симв.", clean.chars().count());
             insert::insert(&clean, cfg);
-            history::append(&raw, &clean);
+            history::append(&raw, &clean, cfg);
             sound::done(cfg);
             island::set_state(island::READY);
         }
