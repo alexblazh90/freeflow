@@ -5,9 +5,16 @@ Set fso = CreateObject("Scripting.FileSystemObject")
 root = fso.GetParentFolderName(WScript.ScriptFullName)
 
 ' 1) Local Whisper server — start only if it isn't already answering, so
-' relaunching never spawns a duplicate server.
-serverCmd = "cmd /c cd /d """ & root & "\server"" && set FF_WHISPER_MODEL=turbo&& " & _
-            "python -m uvicorn whisper_server:app --host 127.0.0.1 --port 8123 --log-level warning"
+' relaunching never spawns a duplicate server. Uses the venv python if present
+' (created by setup.ps1); the server auto-selects the model by hardware.
+venvPy = root & "\server\.venv\Scripts\python.exe"
+If fso.FileExists(venvPy) Then
+  pyExe = """" & venvPy & """"
+Else
+  pyExe = "python"
+End If
+serverCmd = "cmd /c cd /d """ & root & "\server"" && " & pyExe & _
+            " -m uvicorn whisper_server:app --host 127.0.0.1 --port 8123 --log-level warning"
 If Not ServerUp() Then sh.Run serverCmd, 0, False   ' 0 = hidden window
 
 Function ServerUp()

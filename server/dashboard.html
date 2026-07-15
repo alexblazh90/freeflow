@@ -105,6 +105,7 @@
   </section>
 
   <section id="settings" style="display:none">
+    <div id="whisperStatus" class="field" style="padding:10px 14px;border:1px solid var(--line);border-radius:9px;background:var(--panel);margin-bottom:18px;font-size:13px;color:var(--muted)">Распознавалка: …</div>
     <div class="row">
       <div class="field">
         <label>Режим записи</label>
@@ -410,6 +411,16 @@ async function saveSettings(){
   $('#setStatus').textContent='Сохранено (применится со следующей надиктовки; клавиша — после перезапуска)';
   setTimeout(()=>$('#setStatus').textContent='',5000);
 }
+async function loadWhisperStatus(){
+  const el=$('#whisperStatus'); if(!el) return;
+  try{
+    const h=await (await fetch('/health')).json();
+    const dev = h.device==='cuda'?'видеокарта':'процессор';
+    if(h.state==='ready') el.innerHTML=`Распознавалка: <b style="color:var(--ok)">работает</b> — модель <b>${esc(h.model)}</b>, ${dev}`;
+    else if(h.state==='error') el.innerHTML=`Распознавалка: <b style="color:var(--danger)">ошибка</b> — ${esc(h.error||'')}`;
+    else el.innerHTML=`Распознавалка: загружается (${esc(h.model||'')})…`;
+  }catch(e){ el.innerHTML='Распознавалка: <b style="color:var(--danger)">не отвечает</b>'; }
+}
 async function testSound(which){
   await fetch('/api/test-sound',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pack:$('#s_soundpack').value,which})});
 }
@@ -483,7 +494,7 @@ async function saveRules(){
   $('#appStatus').textContent='Сохранено';setTimeout(()=>$('#appStatus').textContent='',3000);
 }
 
-loadHistory(); loadConfig();
+loadHistory(); loadConfig(); loadWhisperStatus();
 </script>
 </body>
 </html>

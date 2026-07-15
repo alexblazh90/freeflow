@@ -50,7 +50,7 @@ pub struct Endpoint {
 pub struct Llm {
     #[serde(default = "d_true")]
     pub enabled: bool,
-    #[serde(default = "d_asr_url")]
+    #[serde(default = "d_llm_url")]
     pub base_url: String,
     #[serde(default = "d_llm_model")]
     pub model: String,
@@ -101,9 +101,10 @@ pub struct Insert {
 fn d_hotkey() -> String { "RightCtrl".into() }
 fn d_mode() -> String { "hold".into() }
 fn d_lang() -> String { "ru".into() }
-fn d_asr_url() -> String { "https://api.groq.com/openai/v1".into() }
-fn d_asr_model() -> String { "whisper-large-v3-turbo".into() }
-fn d_llm_model() -> String { "llama-3.3-70b-versatile".into() }
+fn d_asr_url() -> String { "http://127.0.0.1:8123/v1".into() }
+fn d_llm_url() -> String { "http://127.0.0.1:11434/v1".into() }
+fn d_asr_model() -> String { "local-whisper".into() }
+fn d_llm_model() -> String { "qwen2.5:7b-instruct".into() }
 fn d_insert_mode() -> String { "paste".into() }
 fn d_sound_pack() -> String { "default".into() }
 fn d_island_renderer() -> String { "web".into() }
@@ -115,7 +116,7 @@ impl Default for Endpoint {
     fn default() -> Self { Self { base_url: d_asr_url(), model: d_asr_model(), api_key: String::new() } }
 }
 impl Default for Llm {
-    fn default() -> Self { Self { enabled: true, base_url: d_asr_url(), model: d_llm_model(), api_key: String::new() } }
+    fn default() -> Self { Self { enabled: true, base_url: d_llm_url(), model: d_llm_model(), api_key: String::new() } }
 }
 impl Default for Insert {
     fn default() -> Self { Self { mode: d_insert_mode(), restore_clipboard: true, restore_delay_ms: d_restore_delay() } }

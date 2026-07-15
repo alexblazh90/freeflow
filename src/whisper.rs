@@ -79,13 +79,20 @@ fn spawn_server() {
         log::error!("не нашёл папку server рядом с exe");
         return;
     };
-    let res = Command::new("python")
+    // Prefer the dedicated venv python; fall back to system python.
+    let venv_py = dir.join(".venv").join("Scripts").join("python.exe");
+    let py = if venv_py.exists() {
+        venv_py.to_string_lossy().into_owned()
+    } else {
+        "python".to_string()
+    };
+    // No FF_WHISPER_MODEL: the server auto-selects by hardware (GPU→turbo, CPU→small).
+    let res = Command::new(py)
         .current_dir(&dir)
         .args([
             "-m", "uvicorn", "whisper_server:app",
             "--host", "127.0.0.1", "--port", "8123", "--log-level", "warning",
         ])
-        .env("FF_WHISPER_MODEL", "turbo")
         .creation_flags(CREATE_NO_WINDOW)
         .spawn();
     if let Err(e) = res {
@@ -93,10 +100,8 @@ fn spawn_server() {
     }
 }
 
-/// FreeFlow/server, found relative to the running exe (target/<profile>/exe).
+/// FreeFlow/server, found robustly from the running exe location.
 fn server_dir() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let root = exe.ancestors().nth(3)?; // exe → profile → target → FreeFlow
-    let dir = root.join("server");
+    let dir = crate::config::app_root().join("server");
     dir.join("whisper_server.py").exists().then_some(dir)
 }
