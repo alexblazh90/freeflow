@@ -17,6 +17,15 @@ DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
 print(f"[freeflow-whisper] loading model '{MODEL_NAME}' on {DEVICE} ...", flush=True)
 MODEL = whisper.load_model(MODEL_NAME, device=DEVICE)
+
+# Warm up CUDA/cuDNN so the FIRST real dictation isn't slow.
+try:
+    import numpy as np
+    MODEL.transcribe(np.zeros(16000, dtype=np.float32), fp16=(DEVICE == "cuda"))
+    print("[freeflow-whisper] warmup done", flush=True)
+except Exception as e:  # noqa: BLE001
+    print(f"[freeflow-whisper] warmup skipped: {e}", flush=True)
+
 print("[freeflow-whisper] model ready", flush=True)
 
 app = FastAPI(title="FreeFlow Whisper")
