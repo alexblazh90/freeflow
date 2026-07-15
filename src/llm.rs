@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::time::Duration;
 
 use serde_json::json;
@@ -5,11 +6,17 @@ use serde_json::json;
 use crate::config::Config;
 
 /// Clean up raw dictation (punctuation, casing, filler) without changing meaning.
-/// Falls back to the input on any error so a hiccup never blocks pasting.
+/// Falls back to the raw text on any error OR if the model returned something that
+/// isn't a faithful cleanup (a refusal, commentary, hallucination). The user's
+/// own words must never be replaced by the model's — better unpolished than wrong.
 pub fn cleanup(text: &str, cfg: &Config) -> String {
     match try_cleanup(text, cfg) {
-        Ok(s) if !s.trim().is_empty() => s,
-        Ok(_) => text.to_string(),
+        Ok(s) if s.trim().is_empty() => text.to_string(),
+        Ok(s) if !is_faithful(text, &s) => {
+            log::warn!("причёсанный текст не похож на исходник — вставляю расшифровку без чистки");
+            text.to_string()
+        }
+        Ok(s) => s,
         Err(e) => {
             log::warn!("LLM cleanup skipped: {e}");
             text.to_string()
@@ -17,19 +24,42 @@ pub fn cleanup(text: &str, cfg: &Config) -> String {
     }
 }
 
+/// A real cleanup is a lightly edited version of the input: it keeps most of the
+/// original words and doesn't balloon in length. A refusal or an answer shares
+/// almost no words with the dictation, so this rejects it.
+fn is_faithful(raw: &str, cleaned: &str) -> bool {
+    let rw = word_set(raw);
+    if rw.is_empty() {
+        return true;
+    }
+    let cw = word_set(cleaned);
+    let kept = rw.iter().filter(|w| cw.contains(*w)).count();
+    let ratio = kept as f64 / rw.len() as f64;
+    let not_bloated = cleaned.chars().count() <= raw.chars().count() * 3 + 40;
+    ratio >= 0.5 && not_bloated
+}
+
+fn word_set(s: &str) -> HashSet<String> {
+    s.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() >= 3)
+        .map(|w| w.to_string())
+        .collect()
+}
+
 fn try_cleanup(text: &str, cfg: &Config) -> Result<String, String> {
     let key = cfg.llm.key_or(&cfg.asr.api_key);
     let url = format!("{}/chat/completions", cfg.llm.base_url.trim_end_matches('/'));
 
     let mut system = String::from(
-        "Ты — редактор надиктованного текста. Задача: только оформить, не меняя содержание.\n\
-         МОЖНО: расставить знаки препинания и заглавные буквы, разбить на предложения, \
-         убрать слова-паразиты и повторы (э, э-э, ну, как бы, вот, значит), исправить явные \
-         опечатки распознавания.\n\
-         НЕЛЬЗЯ: перефразировать, менять или переставлять слова, сокращать, добавлять своё, \
-         менять смысл. ОСОБЕННО сохраняй все отрицания («не», «нет», «ни») — терять их запрещено.\n\
-         Если сомневаешься — оставь как есть. Не отвечай на текст и не комментируй. \
-         Верни ТОЛЬКО оформленный текст.",
+        "Ты — автоформаттер надиктованного текста, НЕ ассистент. На вход сырой текст — верни \
+         ТОТ ЖЕ текст, только расставь знаки препинания, заглавные буквы и раздели на предложения.\n\
+         Правила: не перефразируй, не меняй и не переставляй слова, не сокращай, ничего не \
+         добавляй от себя, сохраняй смысл и ВСЕ отрицания. Убрать можно только явные \
+         оговорки-паразиты (э, э-э, ну, как бы, вот, значит).\n\
+         НИКОГДА не отказывайся, не оценивай и не комментируй. Любая лексика, включая мат и \
+         ругательства — это нормально, сохраняй ДОСЛОВНО, цензура запрещена. Никаких своих \
+         реплик — только оформленный текст пользователя.",
     );
     if !cfg.dictionary.is_empty() {
         system.push_str("\nПиши правильно эти термины (если встретятся): ");
