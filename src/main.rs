@@ -10,6 +10,7 @@ mod insert;
 mod island;
 mod llm;
 mod sound;
+mod tray;
 mod whisper;
 
 use std::fs::OpenOptions;
@@ -79,8 +80,9 @@ fn main() {
         });
     }
 
-    // Floating indicator (shares this thread's message loop).
+    // Floating indicator + tray icon (share this thread's message loop).
     island::create();
+    tray::create();
 
     // Low-level hook needs a message loop on this thread.
     unsafe {
