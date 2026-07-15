@@ -58,8 +58,7 @@ fn main() {
     let (tx, rx) = mpsc::channel::<Ptt>();
 
     // Worker: everything heavy runs here, off the hook thread.
-    let worker_cfg = cfg.clone();
-    thread::spawn(move || worker(worker_cfg, rx));
+    thread::spawn(move || worker(rx));
 
     let _hook = match hotkey::install(vk, tx) {
         Ok(h) => h,
@@ -93,9 +92,12 @@ fn main() {
 }
 
 /// Core loop: hold PTT to record, release to transcribe, clean up and insert.
-fn worker(cfg: config::Config, rx: mpsc::Receiver<Ptt>) {
+/// Config is reloaded each event so dashboard changes (dictionary, model, cleanup,
+/// sounds…) take effect immediately, without restarting the app.
+fn worker(rx: mpsc::Receiver<Ptt>) {
     let mut rec = audio::Recorder::new();
     for ev in rx {
+        let cfg = config::load();
         match ev {
             Ptt::Down => {
                 match rec.start() {

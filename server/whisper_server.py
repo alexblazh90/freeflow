@@ -30,6 +30,11 @@ print("[freeflow-whisper] model ready", flush=True)
 
 app = FastAPI(title="FreeFlow Whisper")
 
+# History + settings + dictionary dashboard at http://127.0.0.1:8123/
+from dashboard import router as dashboard_router  # noqa: E402
+
+app.include_router(dashboard_router)
+
 
 @app.get("/health")
 def health():
