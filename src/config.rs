@@ -18,6 +18,9 @@ pub struct Config {
     pub insert: Insert,
     #[serde(default)]
     pub dictionary: Vec<String>,
+    /// Text auto-replacements applied after cleanup ("мой адрес" → full address).
+    #[serde(default)]
+    pub snippets: Vec<Snippet>,
     #[serde(default = "d_true")]
     pub sounds: bool,
     /// Sound pack folder name under assets/sounds; "default" = the root pack.
@@ -50,6 +53,12 @@ pub struct Llm {
     pub model: String,
     #[serde(default)]
     pub api_key: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Snippet {
+    pub trigger: String,
+    pub replacement: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -94,6 +103,7 @@ impl Default for Config {
             llm: Llm::default(),
             insert: Insert::default(),
             dictionary: Vec::new(),
+            snippets: Vec::new(),
             sounds: true,
             sound_pack: d_sound_pack(),
             island_renderer: d_island_renderer(),

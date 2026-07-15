@@ -19,8 +19,8 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
     GetCursorPos, PostQuitMessage, RegisterClassW, SetForegroundWindow, TrackPopupMenu, HICON,
-    ICONINFO, MF_SEPARATOR, MF_STRING, TPM_BOTTOMALIGN, TPM_RIGHTBUTTON, WM_APP, WM_COMMAND,
-    WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW, WS_OVERLAPPED,
+    ICONINFO, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, TPM_BOTTOMALIGN, TPM_RIGHTBUTTON,
+    WM_APP, WM_COMMAND, WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW, WS_OVERLAPPED,
 };
 
 const WM_TRAY: u32 = WM_APP + 1;
@@ -28,6 +28,7 @@ const TRAY_UID: u32 = 1;
 const ID_OPEN: usize = 1;
 const ID_RESTART: usize = 2;
 const ID_EXIT: usize = 3;
+const ID_PAUSE: usize = 4;
 
 static HWND_TRAY: AtomicIsize = AtomicIsize::new(0);
 
@@ -135,6 +136,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             match wp.0 & 0xFFFF {
                 ID_OPEN => open_panel(),
                 ID_RESTART => restart(),
+                ID_PAUSE => {
+                    crate::hotkey::toggle_paused();
+                }
                 ID_EXIT => {
                     remove_icon();
                     PostQuitMessage(0);
@@ -157,6 +161,8 @@ unsafe fn show_menu(hwnd: HWND) {
         Err(_) => return,
     };
     let _ = AppendMenuW(menu, MF_STRING, ID_OPEN, w!("Открыть панель"));
+    let pause_flag = if crate::hotkey::is_paused() { MF_CHECKED } else { MF_UNCHECKED };
+    let _ = AppendMenuW(menu, MF_STRING | pause_flag, ID_PAUSE, w!("Пауза"));
     let _ = AppendMenuW(menu, MF_STRING, ID_RESTART, w!("Перезапустить"));
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
     let _ = AppendMenuW(menu, MF_STRING, ID_EXIT, w!("Выход"));
@@ -186,10 +192,9 @@ fn remove_icon() {
     HWND_TRAY.store(0, Ordering::Relaxed);
 }
 
-/// FreeFlow/ root — three levels up from target/<profile>/freeflow.exe.
+/// FreeFlow/ root — located robustly from the exe (handles relocated installs).
 fn root_dir() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    Some(exe.parent()?.parent()?.parent()?.to_path_buf())
+    Some(crate::config::app_root())
 }
 
 fn open_panel() {

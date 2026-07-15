@@ -82,6 +82,7 @@
     <button data-tab="history" class="active">История</button>
     <button data-tab="settings">Настройки</button>
     <button data-tab="dict">Словарь</button>
+    <button data-tab="snip">Автозамены</button>
   </nav>
 </header>
 
@@ -90,8 +91,11 @@
     <div class="stats">
       <div><div class="n" id="stWords">–</div><div class="l">слов всего</div></div>
       <div><div class="n" id="stCount">–</div><div class="l">надиктовок</div></div>
+      <div><div class="n" id="stSaved">–</div><div class="l">≈ мин сэкономлено</div></div>
     </div>
     <div class="toolbar">
+      <input type="search" id="histSearch" placeholder="Поиск по истории…" oninput="renderFeed()"
+             style="flex:1;background:var(--panel);border:1px solid var(--line);color:var(--text);padding:9px 14px;border-radius:9px;font-size:14px">
       <button class="btn" onclick="copyAll()">📋 Копировать всё</button>
       <button class="btn ghost" onclick="clearHistory()">Очистить историю</button>
       <button class="btn ghost" onclick="loadHistory()">⟳ Обновить</button>
@@ -164,18 +168,29 @@
     </div>
     <div class="save-row"><button class="btn accent" onclick="saveDict()">Сохранить словарь</button><span class="status" id="dictStatus"></span></div>
   </section>
+
+  <section id="snip" style="display:none">
+    <p class="hint" style="margin-top:0">Короткое слово-триггер разворачивается в полный текст. Напр. «мой адрес» → полный адрес. Срабатывает по целому слову, регистр не важен.</p>
+    <div id="snipList"></div>
+    <div class="addrow" style="margin-top:12px">
+      <input type="text" id="snTrigger" placeholder="Триггер (напр. мой адрес)" style="flex:0 0 220px">
+      <input type="text" id="snReplace" placeholder="Во что разворачивать…" onkeydown="if(event.key==='Enter')addSnip()">
+      <button class="btn" onclick="addSnip()">Добавить</button>
+    </div>
+    <div class="save-row"><button class="btn accent" onclick="saveSnips()">Сохранить автозамены</button><span class="status" id="snipStatus"></span></div>
+  </section>
 </main>
 
 <div class="toast" id="toast"></div>
 
 <script>
 const $ = s => document.querySelector(s);
-let cfg = {}, dict = [];
+let cfg = {}, dict = [], snips = [];
 
 // tabs
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('active',x===b));
-  ['history','settings','dict'].forEach(t=>$('#'+t).style.display=(t===b.dataset.tab)?'block':'none');
+  ['history','settings','dict','snip'].forEach(t=>$('#'+t).style.display=(t===b.dataset.tab)?'block':'none');
 });
 
 function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),1600);}
@@ -186,21 +201,35 @@ async function loadHistory(){
   const d = await (await fetch('/api/history')).json();
   $('#stWords').textContent = d.words.toLocaleString('ru');
   $('#stCount').textContent = d.count;
+  $('#stSaved').textContent = Math.round(d.words/40).toLocaleString('ru'); // ~40 wpm typing
+  window._h = d.entries;
+  renderFeed();
+}
+function hl(s, q){
+  s = esc(s);
+  if(!q) return s;
+  const re = new RegExp('('+q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+')','gi');
+  return s.replace(re,'<mark style="background:var(--accent);color:#1a1a1a;border-radius:3px">$1</mark>');
+}
+function renderFeed(){
   const feed = $('#feed');
-  if(!d.entries.length){ feed.innerHTML='<div class="empty">Пока пусто. Зажми горячую клавишу и надиктуй.</div>'; return; }
-  feed.innerHTML = d.entries.map((e,i)=>{
-    const raw = e.raw && e.raw!==e.clean ? `<div class="raw" id="raw${i}">сыро: ${esc(e.raw)}</div>` : '';
+  const all = window._h||[];
+  const q = ($('#histSearch').value||'').trim().toLowerCase();
+  const items = all.map((e,i)=>({e,i})).filter(({e})=>!q || (e.clean||'').toLowerCase().includes(q) || (e.raw||'').toLowerCase().includes(q));
+  if(!all.length){ feed.innerHTML='<div class="empty">Пока пусто. Зажми горячую клавишу и надиктуй.</div>'; return; }
+  if(!items.length){ feed.innerHTML='<div class="empty">Ничего не найдено.</div>'; return; }
+  feed.innerHTML = items.map(({e,i})=>{
+    const raw = e.raw && e.raw!==e.clean ? `<div class="raw" id="raw${i}">сыро: ${hl(e.raw,q)}</div>` : '';
     const rawBtn = raw ? `<button class="iconbtn" title="Показать оригинал" onclick="tg('raw${i}')">👁</button>` : '';
     return `<div class="entry">
       <div class="time">${esc(e.ts)}</div>
-      <div class="body"><div class="clean">${esc(e.clean)}</div>${raw}</div>
+      <div class="body"><div class="clean">${hl(e.clean,q)}</div>${raw}</div>
       <div class="acts">
         <button class="iconbtn" title="Копировать" onclick="cp(${i})">📋</button>
         ${rawBtn}
         <button class="iconbtn del" title="Удалить" onclick="del(${i})">🗑</button>
       </div></div>`;
   }).join('');
-  window._h = d.entries;
 }
 function tg(id){const el=$('#'+id);el.style.display=el.style.display==='block'?'none':'block';}
 async function cp(i){await navigator.clipboard.writeText(window._h[i].clean);toast('Скопировано');}
@@ -333,6 +362,8 @@ async function loadConfig(){
   $('#s_soundpack').innerHTML = packs.map(p=>`<option ${p===curPack?'selected':''}>${p}</option>`).join('');
   dict = Array.isArray(cfg.dictionary)?cfg.dictionary.slice():[];
   renderDict();
+  snips = Array.isArray(cfg.snippets)?cfg.snippets.slice():[];
+  renderSnips();
   const models = (await (await fetch('/api/ollama-models')).json()).models||[];
   const cur = (cfg.llm&&cfg.llm.model)||'';
   const opts = models.length?models:[cur].filter(Boolean);
@@ -372,6 +403,30 @@ function rm(i){dict.splice(i,1);renderDict();}
 async function saveDict(){
   await fetch('/api/config',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({dictionary:dict})});
   $('#dictStatus').textContent='Сохранено';setTimeout(()=>$('#dictStatus').textContent='',3000);
+}
+
+// ---------- snippets (auto-replacements) ----------
+function renderSnips(){
+  $('#snipList').innerHTML = snips.length ? snips.map((s,i)=>`
+    <div class="entry" style="align-items:center">
+      <div class="body" style="display:flex;gap:12px;align-items:center">
+        <span class="kbd" style="height:auto;padding:4px 10px">${esc(s.trigger)}</span>
+        <span class="hk-plus">→</span>
+        <span class="clean" style="flex:1">${esc(s.replacement)}</span>
+      </div>
+      <div class="acts" style="opacity:1"><button class="iconbtn del" title="Удалить" onclick="rmSnip(${i})">🗑</button></div>
+    </div>`).join('') : '<span class="hint">Пусто</span>';
+}
+function addSnip(){
+  const t=$('#snTrigger').value.trim(), r=$('#snReplace').value.trim();
+  if(!t||!r) return;
+  snips.push({trigger:t, replacement:r});
+  $('#snTrigger').value=''; $('#snReplace').value=''; renderSnips();
+}
+function rmSnip(i){ snips.splice(i,1); renderSnips(); }
+async function saveSnips(){
+  await fetch('/api/config',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({snippets:snips})});
+  $('#snipStatus').textContent='Сохранено';setTimeout(()=>$('#snipStatus').textContent='',3000);
 }
 
 loadHistory(); loadConfig();

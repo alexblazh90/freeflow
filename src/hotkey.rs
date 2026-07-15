@@ -21,7 +21,10 @@ pub enum Mode {
 pub enum Cmd {
     Begin(Mode),
     End,
+    Cancel, // Esc during recording — stop and discard, no transcription
 }
+
+const VK_ESCAPE: u32 = 0x1B;
 
 // A hotkey is a list of requirements; each requirement is satisfied by ANY of
 // its virtual-key codes (so "Ctrl" matches left OR right control).
@@ -33,6 +36,21 @@ static PRESSED: Mutex<Option<HashSet<u32>>> = Mutex::new(None);
 static MODE: AtomicU8 = AtomicU8::new(0); // 0 = hold, 1 = toggle
 static COMBO_ACTIVE: AtomicBool = AtomicBool::new(false);
 static RECORDING: AtomicBool = AtomicBool::new(false);
+static ACTIVE_REC: AtomicBool = AtomicBool::new(false); // a recording is in flight
+static PAUSED: AtomicBool = AtomicBool::new(false);
+// After an Esc-cancel, ignore the still-held chord until it's fully released,
+// otherwise the next key event would re-arm recording.
+static SUPPRESS_UNTIL_RELEASE: AtomicBool = AtomicBool::new(false);
+
+/// Flip the global pause. Returns the new paused state. While paused the hotkey
+/// never starts a recording (used from the tray "Пауза" toggle).
+pub fn toggle_paused() -> bool {
+    !PAUSED.fetch_xor(true, Ordering::SeqCst)
+}
+
+pub fn is_paused() -> bool {
+    PAUSED.load(Ordering::Relaxed)
+}
 
 fn token_to_vks(tok: &str) -> Option<Req> {
     let t = tok.trim().to_ascii_lowercase();
@@ -87,6 +105,21 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         let msg = wparam.0 as u32;
         let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
         let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
+
+        // Esc cancels an in-flight recording and is swallowed so it doesn't also
+        // reach the focused app. Only fires while actually recording.
+        if is_down && vk == VK_ESCAPE && ACTIVE_REC.load(Ordering::SeqCst) {
+            ACTIVE_REC.store(false, Ordering::SeqCst);
+            COMBO_ACTIVE.store(false, Ordering::SeqCst);
+            RECORDING.store(false, Ordering::SeqCst);
+            SUPPRESS_UNTIL_RELEASE.store(true, Ordering::SeqCst);
+            emit(Cmd::Cancel);
+            return LRESULT(1);
+        }
+        // Paused: pass keys through, never start/stop a recording.
+        if PAUSED.load(Ordering::Relaxed) {
+            return CallNextHookEx(HHOOK(std::ptr::null_mut()), code, wparam, lparam);
+        }
         if is_down || is_up {
             let active = {
                 let mut pg = PRESSED.lock().unwrap();
@@ -99,20 +132,32 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
                 let hk = HOTKEY.lock().unwrap();
                 satisfied(&hk, pressed)
             };
+            // Post-cancel: swallow the still-held chord until it's released.
+            if SUPPRESS_UNTIL_RELEASE.load(Ordering::SeqCst) {
+                if !active {
+                    SUPPRESS_UNTIL_RELEASE.store(false, Ordering::SeqCst);
+                }
+                COMBO_ACTIVE.store(active, Ordering::SeqCst);
+                return CallNextHookEx(HHOOK(std::ptr::null_mut()), code, wparam, lparam);
+            }
             let prev = COMBO_ACTIVE.swap(active, Ordering::SeqCst);
             let toggle = MODE.load(Ordering::Relaxed) == 1;
             if active && !prev {
                 if toggle {
                     // flip recording on each chord press
                     if RECORDING.fetch_xor(true, Ordering::SeqCst) {
+                        ACTIVE_REC.store(false, Ordering::SeqCst);
                         emit(Cmd::End);
                     } else {
+                        ACTIVE_REC.store(true, Ordering::SeqCst);
                         emit(Cmd::Begin(Mode::Toggle));
                     }
                 } else {
+                    ACTIVE_REC.store(true, Ordering::SeqCst);
                     emit(Cmd::Begin(Mode::Hold));
                 }
             } else if !active && prev && !toggle {
+                ACTIVE_REC.store(false, Ordering::SeqCst);
                 emit(Cmd::End);
             }
         }

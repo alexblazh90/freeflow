@@ -35,6 +35,7 @@ pub const HOLD: u8 = 1;
 pub const TOGGLE: u8 = 2;
 pub const PROCESSING: u8 = 3;
 pub const ERROR: u8 = 4;
+pub const PAUSED: u8 = 5;
 
 static STATE: AtomicU8 = AtomicU8::new(READY);
 static FRAME: AtomicU32 = AtomicU32::new(0);
@@ -67,7 +68,16 @@ fn logical_w(state: u8) -> i32 {
         HOLD | TOGGLE => 156,
         PROCESSING => 92,
         ERROR => 88,
-        _ => 80,
+        _ => 80, // ready / paused
+    }
+}
+
+/// State to display: pause overrides everything while it's on.
+fn display_state() -> u8 {
+    if crate::hotkey::is_paused() {
+        PAUSED
+    } else {
+        STATE.load(Ordering::Relaxed)
     }
 }
 
@@ -229,7 +239,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             {
                 STATE.store(READY, Ordering::Relaxed);
             }
-            let st = STATE.load(Ordering::Relaxed);
+            let st = display_state();
             if WEB_MODE.load(Ordering::Relaxed) {
                 if LAST_SIZED.swap(st, Ordering::Relaxed) != st {
                     size_web(hwnd, st);
@@ -267,12 +277,18 @@ unsafe fn paint(hwnd: HWND) {
     let cx = (rc.right - rc.left) / 2;
     let cy = (rc.bottom - rc.top) / 2;
     let frame = FRAME.load(Ordering::Relaxed);
-    match STATE.load(Ordering::Relaxed) {
+    match display_state() {
         HOLD | TOGGLE => draw_wave(hdc, rc, frame),
         PROCESSING => draw_spinner(hdc, cx, cy, frame),
         ERROR => {
             let b = CreateSolidBrush(rgb(230, 70, 70));
             let bar = RECT { left: cx - 16, top: cy - 2, right: cx + 16, bottom: cy + 2 };
+            FillRect(hdc, &bar, b);
+            let _ = DeleteObject(b);
+        }
+        PAUSED => {
+            let b = CreateSolidBrush(rgb(60, 60, 66));
+            let bar = RECT { left: cx - 10, top: cy - 2, right: cx + 10, bottom: cy + 2 };
             FillRect(hdc, &bar, b);
             let _ = DeleteObject(b);
         }

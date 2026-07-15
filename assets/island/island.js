@@ -2,7 +2,7 @@
 // ff.set(state, level) ~22x/sec. Drag is reported back to Rust over the
 // WebView2 message channel; Rust repositions the window using the real cursor.
 
-const READY = 0, HOLD = 1, TOGGLE = 2, PROCESSING = 3, ERROR = 4;
+const READY = 0, HOLD = 1, TOGGLE = 2, PROCESSING = 3, ERROR = 4, PAUSED = 5;
 
 const pill = document.getElementById('pill');
 const bars = Array.from(document.querySelectorAll('#bars i'));
@@ -13,7 +13,7 @@ let level = 0;
 let lottieAnim = null;
 
 const CLASS = { [READY]: 'ready', [HOLD]: 'recording', [TOGGLE]: 'recording',
-                [PROCESSING]: 'processing', [ERROR]: 'error' };
+                [PROCESSING]: 'processing', [ERROR]: 'error', [PAUSED]: 'paused' };
 
 function apply(s) {
   pill.className = 'pill ' + (CLASS[s] || 'ready');

@@ -76,9 +76,12 @@ body {
 .bars, .rest, .lottie { display: none; }
 
 .pill.ready .rest,
-.pill.error .rest { display: block; }
+.pill.error .rest,
+.pill.paused .rest { display: block; }
 .pill.recording .bars { display: flex; }
 .pill.processing .lottie { display: block; }
+.pill.paused { opacity: 0.5; }
+.pill.paused .rest { background: var(--sand-700); width: 16px; }
 
 .pill.recording { min-width: 150px; }
 .pill.recording .ring { opacity: 1; animation: ring-spin 3s linear infinite; }

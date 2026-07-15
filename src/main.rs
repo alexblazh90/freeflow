@@ -10,6 +10,7 @@ mod insert;
 mod island;
 mod island_web;
 mod llm;
+mod snippets;
 mod sound;
 mod tray;
 mod whisper;
@@ -124,6 +125,11 @@ fn worker(rx: mpsc::Receiver<Cmd>) {
                     }
                 }
             }
+            Cmd::Cancel => {
+                let _ = rec.stop(); // discard, no transcription
+                log::info!("запись отменена (Esc)");
+                island::set_state(island::READY);
+            }
             Cmd::End => {
                 let Some(recording) = rec.stop() else {
                     island::set_state(island::READY);
@@ -159,7 +165,8 @@ fn process(recording: &audio::Recording, cfg: &config::Config) {
     };
     match asr::transcribe(wav, cfg) {
         Ok(raw) if !raw.trim().is_empty() => {
-            let clean = if cfg.llm.enabled { llm::cleanup(&raw, cfg) } else { raw.clone() };
+            let cleaned = if cfg.llm.enabled { llm::cleanup(&raw, cfg) } else { raw.clone() };
+            let clean = snippets::expand(&cleaned, &cfg.snippets);
             log::info!("распознано: {} симв.", clean.chars().count());
             insert::insert(&clean, cfg);
             history::append(&raw, &clean);
