@@ -131,6 +131,13 @@ fn worker(rx: mpsc::Receiver<Cmd>) {
                     island::set_state(island::READY);
                     continue;
                 }
+                // No speech → skip: don't let Whisper hallucinate on silence.
+                let peak = recording.peak();
+                if peak < 0.02 {
+                    log::info!("тишина (пик {peak:.3}) — пропуск");
+                    island::set_state(island::READY);
+                    continue;
+                }
                 island::set_state(island::PROCESSING);
                 process(&recording, &cfg);
             }

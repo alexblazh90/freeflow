@@ -29,6 +29,13 @@ impl Recording {
         (self.samples.len() as u64) * 1000 / self.sample_rate as u64
     }
 
+    /// Loudest sample as a 0.0..1.0 fraction. Used to reject silence before
+    /// transcription (Whisper hallucinates phrases like "Продолжение следует"
+    /// when handed pure silence).
+    pub fn peak(&self) -> f32 {
+        self.samples.iter().map(|&s| s.unsigned_abs()).max().unwrap_or(0) as f32 / 32768.0
+    }
+
     /// Encode as 16-bit mono WAV in memory for the transcription API.
     pub fn to_wav(&self) -> Result<Vec<u8>, String> {
         let spec = hound::WavSpec {
