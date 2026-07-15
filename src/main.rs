@@ -8,6 +8,7 @@ mod history;
 mod hotkey;
 mod insert;
 mod island;
+mod island_web;
 mod llm;
 mod sound;
 mod tray;

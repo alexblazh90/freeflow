@@ -23,6 +23,9 @@ pub struct Config {
     /// Sound pack folder name under assets/sounds; "default" = the root pack.
     #[serde(default = "d_sound_pack")]
     pub sound_pack: String,
+    /// "web" (WebView2, Wispr visuals) or "gdi" (lightweight fallback renderer).
+    #[serde(default = "d_island_renderer")]
+    pub island_renderer: String,
     #[serde(default = "d_min_record")]
     pub min_record_ms: u64,
 }
@@ -67,6 +70,7 @@ fn d_asr_model() -> String { "whisper-large-v3-turbo".into() }
 fn d_llm_model() -> String { "llama-3.3-70b-versatile".into() }
 fn d_insert_mode() -> String { "paste".into() }
 fn d_sound_pack() -> String { "default".into() }
+fn d_island_renderer() -> String { "web".into() }
 fn d_true() -> bool { true }
 fn d_min_record() -> u64 { 350 }
 fn d_restore_delay() -> u64 { 300 }
@@ -92,6 +96,7 @@ impl Default for Config {
             dictionary: Vec::new(),
             sounds: true,
             sound_pack: d_sound_pack(),
+            island_renderer: d_island_renderer(),
             min_record_ms: d_min_record(),
         }
     }

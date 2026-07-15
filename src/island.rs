@@ -1,8 +1,11 @@
-// Small always-on-top indicator (a compact pill, ~Wispr-sized). Shows app state:
-// ready → a short dim bar; recording → a live waveform driven by the mic level;
-// processing → a spinner; error → a red bar for ~2s. Draggable: click and drag it
-// anywhere; the position is remembered between launches. Drawn with GDI, runs on
-// the main message loop.
+// Small always-on-top indicator (a compact pill, Wispr-styled). Shows app state:
+// ready → a short dim bar; recording → a live waveform + rainbow ring; processing
+// → the Wispr pulsing-circle Lottie; error → a red bar for ~2s. Draggable; the
+// position is remembered between launches.
+//
+// Two renderers share this window: `web` (WebView2, in island_web.rs — the Wispr
+// visuals) and `gdi` (the lightweight fallback drawn below). The renderer is
+// chosen at startup from config.island_renderer, auto-falling back to GDI.
 use core::ffi::c_void;
 use std::f32::consts::TAU;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU8, Ordering};
@@ -14,15 +17,18 @@ use windows::Win32::Graphics::Gdi::{
     GetStockObject, InvalidateRect, SelectObject, SetWindowRgn, HDC, NULL_PEN, PAINTSTRUCT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, GetClientRect, GetCursorPos, GetWindowRect, LoadCursorW,
-    RegisterClassW, SetTimer, SetWindowPos, ShowWindow,
-    SystemParametersInfoW, CS_HREDRAW, CS_VREDRAW, HWND_TOPMOST, IDC_SIZEALL, SPI_GETWORKAREA,
-    SWP_NOACTIVATE, SWP_NOSIZE, SW_SHOWNOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    RegisterClassW, SetTimer, SetWindowPos, ShowWindow, SystemParametersInfoW, CS_HREDRAW,
+    CS_VREDRAW, HWND_TOPMOST, IDC_SIZEALL, SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOSIZE,
+    SW_SHOWNOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_DPICHANGED, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SIZE, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
+
+use crate::island_web;
 
 pub const READY: u8 = 0;
 pub const HOLD: u8 = 1;
@@ -34,7 +40,10 @@ static STATE: AtomicU8 = AtomicU8::new(READY);
 static FRAME: AtomicU32 = AtomicU32::new(0);
 static ERROR_AT: AtomicU32 = AtomicU32::new(0);
 
-// Drag state.
+static WEB_MODE: AtomicBool = AtomicBool::new(false);
+static LAST_SIZED: AtomicU8 = AtomicU8::new(255); // force first size+push
+
+// Drag state (shared by both renderers).
 static DRAGGING: AtomicBool = AtomicBool::new(false);
 static DRAG_DX: AtomicI32 = AtomicI32::new(0);
 static DRAG_DY: AtomicI32 = AtomicI32::new(0);
@@ -46,8 +55,21 @@ pub fn set_state(s: u8) {
     STATE.store(s, Ordering::Relaxed);
 }
 
+// GDI fallback pill size (fixed).
 const W: i32 = 116;
 const H: i32 = 30;
+
+// Web pill logical sizes (CSS px; WebView2 scales to DPI). The window hugs the
+// pill so transparent margins never eat clicks.
+const LOGICAL_H: i32 = 38;
+fn logical_w(state: u8) -> i32 {
+    match state {
+        HOLD | TOGGLE => 156,
+        PROCESSING => 92,
+        ERROR => 88,
+        _ => 80,
+    }
+}
 
 fn pos_file() -> std::path::PathBuf {
     crate::config::config_dir().join("island.pos")
@@ -69,6 +91,7 @@ fn save_pos(x: i32, y: i32) {
 }
 
 pub fn create() {
+    let want_web = crate::config::load().island_renderer != "gdi";
     unsafe {
         let hinst = GetModuleHandleW(None).unwrap();
         let class = w!("FreeFlowIsland");
@@ -109,42 +132,94 @@ pub fn create() {
         )
         .unwrap_or_default();
 
-        // rounded pill shape (transparent corners)
-        let rgn = CreateRoundRectRgn(0, 0, W + 1, H + 1, H, H);
-        let _ = SetWindowRgn(hwnd, rgn, true);
+        if want_web && island_web::init(hwnd) {
+            WEB_MODE.store(true, Ordering::Relaxed);
+            size_web(hwnd, READY); // apply DPI-correct size + rounded region
+        } else {
+            // GDI fallback: fixed rounded pill.
+            let rgn = CreateRoundRectRgn(0, 0, W + 1, H + 1, H, H);
+            let _ = SetWindowRgn(hwnd, rgn, true);
+        }
 
         let _ = SetTimer(hwnd, 1, 45, None);
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     }
 }
 
+/// Resize the (web) window to hug the pill for `state`, keeping its centre, and
+/// re-clip to a rounded region. Also nudges the webview to refill.
+unsafe fn size_web(hwnd: HWND, state: u8) {
+    let scale = (GetDpiForWindow(hwnd) as f32 / 96.0).max(1.0);
+    let w = (logical_w(state) as f32 * scale) as i32;
+    let h = (LOGICAL_H as f32 * scale) as i32;
+    let mut rc = RECT::default();
+    let _ = GetWindowRect(hwnd, &mut rc);
+    let cx = (rc.left + rc.right) / 2;
+    let cy = (rc.top + rc.bottom) / 2;
+    let _ = SetWindowPos(hwnd, HWND_TOPMOST, cx - w / 2, cy - h / 2, w, h, SWP_NOACTIVATE);
+    let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, h, h);
+    let _ = SetWindowRgn(hwnd, rgn, true);
+    island_web::resize(hwnd);
+}
+
+// --- drag (called from GDI wndproc and from island_web message handler) ---
+pub fn drag_begin(hwnd: HWND) {
+    unsafe {
+        let mut rc = RECT::default();
+        let _ = GetWindowRect(hwnd, &mut rc);
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        DRAG_DX.store(pt.x - rc.left, Ordering::Relaxed);
+        DRAG_DY.store(pt.y - rc.top, Ordering::Relaxed);
+        DRAGGING.store(true, Ordering::Relaxed);
+    }
+}
+pub fn drag_to(hwnd: HWND) {
+    if !DRAGGING.load(Ordering::Relaxed) {
+        return;
+    }
+    unsafe {
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let x = pt.x - DRAG_DX.load(Ordering::Relaxed);
+        let y = pt.y - DRAG_DY.load(Ordering::Relaxed);
+        let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+pub fn drag_end(hwnd: HWND) {
+    if !DRAGGING.swap(false, Ordering::Relaxed) {
+        return;
+    }
+    unsafe {
+        let mut rc = RECT::default();
+        let _ = GetWindowRect(hwnd, &mut rc);
+        save_pos(rc.left, rc.top);
+    }
+}
+
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
+        // GDI-mode drag (in web mode the webview handles mouse and forwards it).
         WM_LBUTTONDOWN => {
-            let mut rc = RECT::default();
-            let _ = GetWindowRect(hwnd, &mut rc);
-            let mut pt = POINT::default();
-            let _ = GetCursorPos(&mut pt);
-            DRAG_DX.store(pt.x - rc.left, Ordering::Relaxed);
-            DRAG_DY.store(pt.y - rc.top, Ordering::Relaxed);
-            DRAGGING.store(true, Ordering::Relaxed);
+            drag_begin(hwnd);
             SetCapture(hwnd);
             LRESULT(0)
         }
         WM_MOUSEMOVE if DRAGGING.load(Ordering::Relaxed) => {
-            let mut pt = POINT::default();
-            let _ = GetCursorPos(&mut pt);
-            let x = pt.x - DRAG_DX.load(Ordering::Relaxed);
-            let y = pt.y - DRAG_DY.load(Ordering::Relaxed);
-            let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+            drag_to(hwnd);
             LRESULT(0)
         }
         WM_LBUTTONUP if DRAGGING.load(Ordering::Relaxed) => {
-            DRAGGING.store(false, Ordering::Relaxed);
             let _ = ReleaseCapture();
-            let mut rc = RECT::default();
-            let _ = GetWindowRect(hwnd, &mut rc);
-            save_pos(rc.left, rc.top);
+            drag_end(hwnd);
+            LRESULT(0)
+        }
+        WM_SIZE if WEB_MODE.load(Ordering::Relaxed) => {
+            island_web::resize(hwnd);
+            LRESULT(0)
+        }
+        WM_DPICHANGED if WEB_MODE.load(Ordering::Relaxed) => {
+            size_web(hwnd, STATE.load(Ordering::Relaxed));
             LRESULT(0)
         }
         WM_TIMER => {
@@ -154,7 +229,17 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             {
                 STATE.store(READY, Ordering::Relaxed);
             }
-            let _ = InvalidateRect(hwnd, None, false);
+            let st = STATE.load(Ordering::Relaxed);
+            if WEB_MODE.load(Ordering::Relaxed) {
+                if LAST_SIZED.swap(st, Ordering::Relaxed) != st {
+                    size_web(hwnd, st);
+                    island_web::push(st, crate::audio::current_level());
+                } else if st == HOLD || st == TOGGLE {
+                    island_web::push(st, crate::audio::current_level());
+                }
+            } else {
+                let _ = InvalidateRect(hwnd, None, false);
+            }
             LRESULT(0)
         }
         WM_PAINT => {
@@ -192,7 +277,6 @@ unsafe fn paint(hwnd: HWND) {
             let _ = DeleteObject(b);
         }
         _ => {
-            // ready — short dim bar, unobtrusive
             let b = CreateSolidBrush(rgb(80, 80, 90));
             let bar = RECT { left: cx - 12, top: cy - 2, right: cx + 12, bottom: cy + 2 };
             FillRect(hdc, &bar, b);
