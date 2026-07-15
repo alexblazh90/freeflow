@@ -52,6 +52,14 @@
   .hkrow select{max-width:210px}
   .mk{display:flex;align-items:center;gap:6px;color:var(--text);font-size:14px;cursor:pointer}
   .mk input{width:17px;height:17px;accent-color:var(--accent)}
+  .hkcap{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+  .hk-pill{display:inline-flex;align-items:center;gap:4px;min-height:44px;min-width:200px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 14px;cursor:pointer;color:var(--text);font-size:14px}
+  .hk-pill:hover{border-color:var(--muted)}
+  .hk-pill.capturing{border-color:var(--accent);box-shadow:0 0 0 3px rgba(245,145,30,.16)}
+  .hk-pill .ph{color:var(--muted)}
+  .kbd{display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:28px;padding:0 9px;background:var(--panel2);border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;font-size:13px;font-weight:600}
+  .hk-plus{color:var(--muted);font-size:12px;margin:0 2px}
+  .hk-err{color:var(--danger)}
   .save-row{display:flex;gap:10px;align-items:center;margin-top:8px}
   .status{color:var(--ok);font-size:13px}
   .chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
@@ -104,14 +112,12 @@
     </div>
     <div class="field">
       <label>Горячая клавиша</label>
-      <div class="hkrow">
-        <label class="mk"><input type="checkbox" id="hk_ctrl"> Ctrl</label>
-        <label class="mk"><input type="checkbox" id="hk_alt"> Alt</label>
-        <label class="mk"><input type="checkbox" id="hk_shift"> Shift</label>
-        <label class="mk"><input type="checkbox" id="hk_win"> Win</label>
-        <select id="hk_main"></select>
+      <div class="hkcap">
+        <button type="button" id="hk_pill" class="hk-pill"><span id="hk_pill_body"></span></button>
+        <button type="button" class="btn" onclick="resetHotkey()">Сбросить</button>
+        <span class="hint" id="hk_status"></span>
       </div>
-      <div class="hint">Собери сочетание. Применяется после «Перезапустить». Сейчас: <b id="hk_preview">—</b></div>
+      <div class="hint">Нажми на плашку и введи сочетание (напр. Ctrl+Alt+Space или правый Ctrl). Применяется после «Перезапустить».</div>
     </div>
     <div class="field check"><input type="checkbox" id="s_llm"><label style="margin:0">Причёсывать текст вторым ИИ</label></div>
     <div class="field">
@@ -200,37 +206,110 @@ async function clearHistory(){
   await fetch('/api/history/clear',{method:'POST'}); loadHistory();
 }
 
-// ---------- settings ----------
-const MAIN_KEYS=['—','Space','Tab','CapsLock','RightCtrl','LeftCtrl','RightAlt','LeftAlt','RightShift','LeftShift',
-  'F1','F2','F3','F4','F5','F6','F7','F8','F9','F10','F11','F12'].concat('ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split(''));
-$('#hk_main').innerHTML = MAIN_KEYS.map(k=>`<option value="${k==='—'?'':k}">${k}</option>`).join('');
-['hk_ctrl','hk_alt','hk_shift','hk_win','hk_main'].forEach(id=>$('#'+id).addEventListener('change',hkPreview));
-function parseHotkey(str){
-  const st={ctrl:false,alt:false,shift:false,win:false,main:''};
-  (str||'').split('+').map(s=>s.trim()).forEach(p=>{
-    const l=p.toLowerCase();
-    if(l==='ctrl'||l==='control')st.ctrl=true; else if(l==='alt')st.alt=true;
-    else if(l==='shift')st.shift=true; else if(l==='win'||l==='meta')st.win=true;
-    else if(p)st.main=p;
-  });
-  return st;
+// ---------- settings: hotkey capture pill ----------
+let currentHotkey='RightCtrl';   // stored combo string, e.g. "Ctrl+Alt+Space" or "RightCtrl"
+let capturing=false;
+let capDown=new Map();            // event.code -> descriptor, keys held during capture
+const GENERIC={LeftCtrl:'Ctrl',RightCtrl:'Ctrl',LeftAlt:'Alt',RightAlt:'Alt',LeftShift:'Shift',RightShift:'Shift',Win:'Win'};
+const MODORDER=['Ctrl','Alt','Shift','Win'];
+
+// event.code -> token understood by the app (src/hotkey.rs)
+function codeToToken(code){
+  const mods={ControlLeft:'LeftCtrl',ControlRight:'RightCtrl',AltLeft:'LeftAlt',AltRight:'RightAlt',
+    ShiftLeft:'LeftShift',ShiftRight:'RightShift',MetaLeft:'Win',MetaRight:'Win'};
+  if(mods[code]) return {kind:'mod',token:mods[code]};
+  if(code==='Space') return {kind:'main',token:'Space'};
+  if(code==='Tab') return {kind:'main',token:'Tab'};
+  if(code==='CapsLock') return {kind:'main',token:'CapsLock',standalone:true};
+  if(/^F([1-9]|1[0-2])$/.test(code)) return {kind:'main',token:code,standalone:true};
+  if(/^Key[A-Z]$/.test(code)) return {kind:'main',token:code.slice(3)};
+  if(/^Digit[0-9]$/.test(code)) return {kind:'main',token:code.slice(5)};
+  return null;
 }
-function composeHotkey(){
-  const p=[];
-  if($('#hk_ctrl').checked)p.push('Ctrl'); if($('#hk_alt').checked)p.push('Alt');
-  if($('#hk_shift').checked)p.push('Shift'); if($('#hk_win').checked)p.push('Win');
-  const m=$('#hk_main').value; if(m)p.push(m);
-  return p.join('+');
+function keyLabel(k){
+  const m={RightCtrl:'Ctrl прав.',LeftCtrl:'Ctrl лев.',RightAlt:'Alt прав.',LeftAlt:'Alt лев.',
+    RightShift:'Shift прав.',LeftShift:'Shift лев.',Win:'Win',Space:'Space',Tab:'Tab',CapsLock:'CapsLock'};
+  return m[k]||k;
 }
-function hkPreview(){ $('#hk_preview').textContent = composeHotkey()||'—'; }
+function hkStatus(msg,isErr){ const s=$('#hk_status'); s.textContent=msg||''; s.classList.toggle('hk-err',!!isErr); }
+function renderPill(live){
+  const body=$('#hk_pill_body');
+  let combo;
+  if(live && capturing){
+    combo=[...capDown.values()].map(i=>i.token);
+    if(!combo.length){ body.innerHTML='<span class="ph">Нажми сочетание…</span>'; return; }
+  } else if(capturing){
+    body.innerHTML='<span class="ph">Нажми сочетание…</span>'; return;
+  } else {
+    combo=currentHotkey?currentHotkey.split('+'):[];
+    if(!combo.length){ body.innerHTML='<span class="ph">Нажми, чтобы задать</span>'; return; }
+  }
+  body.innerHTML=combo.map(k=>`<span class="kbd">${esc(keyLabel(k))}</span>`).join('<span class="hk-plus">+</span>');
+}
+function startCapture(){
+  capturing=true; capDown.clear();
+  $('#hk_pill').classList.add('capturing');
+  hkStatus(''); renderPill();
+  window.addEventListener('keydown',onCapKey,true);
+  window.addEventListener('keyup',onCapUp,true);
+}
+function stopCapture(){
+  capturing=false;
+  $('#hk_pill').classList.remove('capturing');
+  window.removeEventListener('keydown',onCapKey,true);
+  window.removeEventListener('keyup',onCapUp,true);
+}
+function toggleCapture(){ capturing?(stopCapture(),renderPill()):startCapture(); }
+function onCapKey(e){
+  e.preventDefault(); e.stopPropagation();
+  if(e.code==='Escape'){ stopCapture(); renderPill(); hkStatus('Отменено.'); return; }
+  const t=codeToToken(e.code);
+  if(t && !capDown.has(e.code)) capDown.set(e.code,t);
+  renderPill(true);
+}
+function onCapUp(e){
+  e.preventDefault(); e.stopPropagation();
+  if(capturing && capDown.size>0) finalizeCapture();
+}
+function finalizeCapture(){
+  const items=[...capDown.values()];
+  const mods=items.filter(i=>i.kind==='mod');
+  const mains=items.filter(i=>i.kind==='main');
+  let combo=[], err='';
+  if(mains.length>1){
+    err='Только одна обычная клавиша в сочетании.';
+  } else if(mains.length===1){
+    const main=mains[0];
+    const gm=[...new Set(mods.map(m=>GENERIC[m.token]))].sort((a,b)=>MODORDER.indexOf(a)-MODORDER.indexOf(b));
+    if(!gm.length && !main.standalone) err='Нужен модификатор (Ctrl/Alt/Shift/Win) — или клавиша вроде F9 / CapsLock.';
+    else combo=[...gm, main.token];
+  } else if(mods.length===1){
+    combo=[mods[0].token];        // single modifier as a standalone trigger (side-specific)
+  } else if(!mods.length){
+    err='Нажми клавишу.';
+  } else {
+    err='Добавь обычную клавишу к модификаторам.';
+  }
+  if(!err && combo.length>3) err='Не больше 3 клавиш.';
+  stopCapture();
+  if(err){ hkStatus(err,true); renderPill(); return; }
+  currentHotkey=combo.join('+');
+  hkStatus('Готово — не забудь «Перезапустить».');
+  renderPill();
+}
+function resetHotkey(){
+  if(capturing) stopCapture();
+  currentHotkey='RightCtrl';
+  hkStatus('Сброшено на правый Ctrl.');
+  renderPill();
+}
+$('#hk_pill').addEventListener('click',toggleCapture);
 
 async function loadConfig(){
   cfg = await (await fetch('/api/config')).json();
   $('#s_recmode').value = cfg.record_mode||'hold';
-  const hk = parseHotkey(cfg.hotkey||'RightCtrl');
-  $('#hk_ctrl').checked=hk.ctrl; $('#hk_alt').checked=hk.alt;
-  $('#hk_shift').checked=hk.shift; $('#hk_win').checked=hk.win;
-  $('#hk_main').value=hk.main; hkPreview();
+  currentHotkey = cfg.hotkey||'RightCtrl';
+  renderPill();
   $('#s_lang').value = cfg.language||'ru';
   $('#s_llm').checked = !!(cfg.llm&&cfg.llm.enabled);
   $('#s_mode').value = (cfg.insert&&cfg.insert.mode)||'paste';
@@ -245,8 +324,9 @@ async function loadConfig(){
   $('#s_llm_model').innerHTML = opts.map(m=>`<option ${m===cur?'selected':''}>${m}</option>`).join('');
 }
 async function saveSettings(){
-  const hk = composeHotkey();
-  if(!hk){ alert('Выбери хотя бы одну клавишу для сочетания.'); return; }
+  if(capturing) stopCapture();
+  const hk = currentHotkey;
+  if(!hk){ alert('Задай горячую клавишу.'); return; }
   const patch={
     hotkey:hk, record_mode:$('#s_recmode').value, language:$('#s_lang').value,
     sounds:$('#s_sounds').checked, min_record_ms:parseInt($('#s_min').value)||350,
