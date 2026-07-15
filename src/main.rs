@@ -7,6 +7,7 @@ mod config;
 mod history;
 mod hotkey;
 mod insert;
+mod island;
 mod llm;
 mod sound;
 mod whisper;
@@ -78,6 +79,9 @@ fn main() {
         });
     }
 
+    // Floating indicator (shares this thread's message loop).
+    island::create();
+
     // Low-level hook needs a message loop on this thread.
     unsafe {
         let mut msg = MSG::default();
@@ -100,24 +104,34 @@ fn worker(rx: mpsc::Receiver<Cmd>) {
     for cmd in rx {
         let cfg = config::load();
         match cmd {
-            Cmd::Begin(_mode) => {
+            Cmd::Begin(mode) => {
                 match rec.start() {
                     Ok(()) => {
+                        island::set_state(match mode {
+                            Mode::Toggle => island::TOGGLE,
+                            Mode::Hold => island::HOLD,
+                        });
                         log::info!("запись началась");
                         sound::start(cfg.sounds);
                     }
                     Err(e) => {
                         log::error!("не удалось начать запись: {e}");
                         sound::error(cfg.sounds);
+                        island::set_state(island::ERROR);
                     }
                 }
             }
             Cmd::End => {
-                let Some(recording) = rec.stop() else { continue };
+                let Some(recording) = rec.stop() else {
+                    island::set_state(island::READY);
+                    continue;
+                };
                 if recording.duration_ms() < cfg.min_record_ms {
                     log::info!("слишком коротко ({} мс), пропуск", recording.duration_ms());
+                    island::set_state(island::READY);
                     continue;
                 }
+                island::set_state(island::PROCESSING);
                 process(&recording, &cfg);
             }
         }
@@ -140,14 +154,17 @@ fn process(recording: &audio::Recording, cfg: &config::Config) {
             insert::insert(&clean, cfg);
             history::append(&raw, &clean);
             sound::done(cfg.sounds);
+            island::set_state(island::READY);
         }
         Ok(_) => {
             log::info!("пустой результат распознавания");
             sound::error(cfg.sounds);
+            island::set_state(island::ERROR);
         }
         Err(e) => {
             log::error!("ошибка распознавания: {e}");
             sound::error(cfg.sounds);
+            island::set_state(island::ERROR);
         }
     }
 }

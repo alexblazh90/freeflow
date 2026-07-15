@@ -1,7 +1,20 @@
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::SampleFormat;
+
+// Live mic level (0.0..1.0), updated by the capture callback, read by the island
+// to draw the waveform. Stored as f32 bits in an atomic.
+static LEVEL: AtomicU32 = AtomicU32::new(0);
+
+pub fn current_level() -> f32 {
+    f32::from_bits(LEVEL.load(Ordering::Relaxed))
+}
+
+fn set_level(v: f32) {
+    LEVEL.store(v.to_bits(), Ordering::Relaxed);
+}
 
 pub struct Recording {
     pub samples: Vec<i16>, // mono
@@ -66,10 +79,13 @@ impl Recorder {
                 &stream_cfg,
                 move |data: &[f32], _: &_| {
                     let mut g = buf.lock().unwrap();
+                    let mut peak = 0f32;
                     for frame in data.chunks(channels) {
                         let s = frame.iter().copied().sum::<f32>() / channels as f32;
+                        peak = peak.max(s.abs());
                         g.push((s.clamp(-1.0, 1.0) * 32767.0) as i16);
                     }
+                    set_level(peak);
                 },
                 err_fn,
                 None,
@@ -78,10 +94,13 @@ impl Recorder {
                 &stream_cfg,
                 move |data: &[i16], _: &_| {
                     let mut g = buf.lock().unwrap();
+                    let mut peak = 0f32;
                     for frame in data.chunks(channels) {
                         let s = frame.iter().map(|&x| x as i32).sum::<i32>() / channels as i32;
+                        peak = peak.max((s as f32).abs() / 32768.0);
                         g.push(s as i16);
                     }
+                    set_level(peak);
                 },
                 err_fn,
                 None,
@@ -90,10 +109,13 @@ impl Recorder {
                 &stream_cfg,
                 move |data: &[u16], _: &_| {
                     let mut g = buf.lock().unwrap();
+                    let mut peak = 0f32;
                     for frame in data.chunks(channels) {
                         let s = frame.iter().map(|&x| x as i32 - 32768).sum::<i32>() / channels as i32;
+                        peak = peak.max((s as f32).abs() / 32768.0);
                         g.push(s as i16);
                     }
+                    set_level(peak);
                 },
                 err_fn,
                 None,
@@ -111,6 +133,7 @@ impl Recorder {
     pub fn stop(&mut self) -> Option<Recording> {
         let stream = self.stream.take()?;
         drop(stream); // stops the callback
+        set_level(0.0);
         let samples = std::mem::take(&mut *self.buf.lock().unwrap());
         Some(Recording { samples, sample_rate: self.sample_rate })
     }
