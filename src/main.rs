@@ -1,3 +1,6 @@
+// No console window in release; dev builds keep the console for logs.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod asr;
 mod audio;
 mod config;
@@ -12,9 +15,23 @@ use std::thread;
 
 use env_logger::{Builder, Target};
 use hotkey::Ptt;
+use windows::core::w;
+use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, FALSE};
+use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetMessageW, TranslateMessage, MSG,
 };
+
+/// Refuse to start a second copy — two keyboard hooks would double every paste.
+fn already_running() -> bool {
+    unsafe {
+        let handle = CreateMutexW(None, FALSE, w!("FreeFlow_single_instance"));
+        let exists = GetLastError() == ERROR_ALREADY_EXISTS;
+        // Keep the handle for the whole process lifetime so the name stays taken.
+        std::mem::forget(handle);
+        exists
+    }
+}
 
 fn init_logging() {
     let path = config::config_dir().join("freeflow.log");
@@ -29,6 +46,10 @@ fn init_logging() {
 
 fn main() {
     init_logging();
+    if already_running() {
+        log::info!("FreeFlow уже запущен — выходим");
+        return;
+    }
     let cfg = config::load();
     let vk = hotkey::vk_from_name(&cfg.hotkey);
 

@@ -6,9 +6,6 @@ use crate::config::Config;
 
 /// Send a WAV to the OpenAI-compatible transcription endpoint (Groq by default).
 pub fn transcribe(wav: Vec<u8>, cfg: &Config) -> Result<String, String> {
-    if cfg.asr.api_key.trim().is_empty() {
-        return Err("не задан ключ ASR (asr.api_key)".into());
-    }
     let url = format!("{}/audio/transcriptions", cfg.asr.base_url.trim_end_matches('/'));
     let part = Part::bytes(wav)
         .file_name("audio.wav")
@@ -25,12 +22,12 @@ pub fn transcribe(wav: Vec<u8>, cfg: &Config) -> Result<String, String> {
         .build()
         .map_err(|e| e.to_string())?;
 
-    let resp = client
-        .post(url)
-        .bearer_auth(&cfg.asr.api_key)
-        .multipart(form)
-        .send()
-        .map_err(|e| e.to_string())?;
+    let mut req = client.post(url).multipart(form);
+    // Local server needs no key; only send auth when one is configured (cloud).
+    if !cfg.asr.api_key.trim().is_empty() {
+        req = req.bearer_auth(&cfg.asr.api_key);
+    }
+    let resp = req.send().map_err(|e| e.to_string())?;
 
     let status = resp.status();
     let body = resp.text().map_err(|e| e.to_string())?;
