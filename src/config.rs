@@ -1,0 +1,129 @@
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Config {
+    #[serde(default = "d_hotkey")]
+    pub hotkey: String,
+    #[serde(default = "d_lang")]
+    pub language: String,
+    #[serde(default)]
+    pub asr: Endpoint,
+    #[serde(default)]
+    pub llm: Llm,
+    #[serde(default)]
+    pub insert: Insert,
+    #[serde(default)]
+    pub dictionary: Vec<String>,
+    #[serde(default = "d_true")]
+    pub sounds: bool,
+    #[serde(default = "d_min_record")]
+    pub min_record_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Endpoint {
+    #[serde(default = "d_asr_url")]
+    pub base_url: String,
+    #[serde(default = "d_asr_model")]
+    pub model: String,
+    #[serde(default)]
+    pub api_key: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Llm {
+    #[serde(default = "d_true")]
+    pub enabled: bool,
+    #[serde(default = "d_asr_url")]
+    pub base_url: String,
+    #[serde(default = "d_llm_model")]
+    pub model: String,
+    #[serde(default)]
+    pub api_key: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Insert {
+    #[serde(default = "d_insert_mode")]
+    pub mode: String,
+    #[serde(default = "d_true")]
+    pub restore_clipboard: bool,
+    #[serde(default = "d_restore_delay")]
+    pub restore_delay_ms: u64,
+}
+
+fn d_hotkey() -> String { "RightCtrl".into() }
+fn d_lang() -> String { "ru".into() }
+fn d_asr_url() -> String { "https://api.groq.com/openai/v1".into() }
+fn d_asr_model() -> String { "whisper-large-v3-turbo".into() }
+fn d_llm_model() -> String { "llama-3.3-70b-versatile".into() }
+fn d_insert_mode() -> String { "paste".into() }
+fn d_true() -> bool { true }
+fn d_min_record() -> u64 { 350 }
+fn d_restore_delay() -> u64 { 300 }
+
+impl Default for Endpoint {
+    fn default() -> Self { Self { base_url: d_asr_url(), model: d_asr_model(), api_key: String::new() } }
+}
+impl Default for Llm {
+    fn default() -> Self { Self { enabled: true, base_url: d_asr_url(), model: d_llm_model(), api_key: String::new() } }
+}
+impl Default for Insert {
+    fn default() -> Self { Self { mode: d_insert_mode(), restore_clipboard: true, restore_delay_ms: d_restore_delay() } }
+}
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            hotkey: d_hotkey(),
+            language: d_lang(),
+            asr: Endpoint::default(),
+            llm: Llm::default(),
+            insert: Insert::default(),
+            dictionary: Vec::new(),
+            sounds: true,
+            min_record_ms: d_min_record(),
+        }
+    }
+}
+
+impl Llm {
+    /// Groq uses one key for both ASR and chat; fall back to the ASR key when the
+    /// LLM key is left blank so cleanup works without duplicating the secret.
+    pub fn key_or<'a>(&'a self, asr_key: &'a str) -> &'a str {
+        if self.api_key.trim().is_empty() { asr_key } else { &self.api_key }
+    }
+}
+
+/// %APPDATA%\freeflow — same directory the previous build used.
+pub fn config_dir() -> PathBuf {
+    let base = std::env::var("APPDATA").unwrap_or_else(|_| ".".into());
+    PathBuf::from(base).join("freeflow")
+}
+
+pub fn config_path() -> PathBuf {
+    config_dir().join("config.json")
+}
+
+/// Load config; if the file is missing, write defaults and return them.
+pub fn load() -> Config {
+    let path = config_path();
+    match std::fs::read_to_string(&path) {
+        Ok(text) => match serde_json::from_str::<Config>(&text) {
+            Ok(cfg) => cfg,
+            Err(e) => {
+                log::error!("config parse error ({e}), using defaults");
+                Config::default()
+            }
+        },
+        Err(_) => {
+            let cfg = Config::default();
+            let _ = std::fs::create_dir_all(config_dir());
+            if let Ok(text) = serde_json::to_string_pretty(&cfg) {
+                let _ = std::fs::write(&path, text);
+            }
+            log::info!("config not found, wrote defaults to {}", path.display());
+            cfg
+        }
+    }
+}
