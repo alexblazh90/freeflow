@@ -4,10 +4,12 @@
 mod asr;
 mod audio;
 mod config;
+mod history;
 mod hotkey;
 mod insert;
 mod llm;
 mod sound;
+mod whisper;
 
 use std::fs::OpenOptions;
 use std::sync::mpsc;
@@ -68,6 +70,14 @@ fn main() {
     };
     log::info!("FreeFlow запущен. PTT: {} (vk=0x{:02X})", cfg.hotkey, vk);
 
+    // Make sure the transcription server is up, without blocking startup.
+    {
+        let c = cfg.clone();
+        thread::spawn(move || {
+            whisper::ensure_running(&c);
+        });
+    }
+
     // Low-level hook needs a message loop on this thread.
     unsafe {
         let mut msg = MSG::default();
@@ -93,7 +103,10 @@ fn worker(cfg: config::Config, rx: mpsc::Receiver<Ptt>) {
                         log::info!("запись началась");
                         sound::start(cfg.sounds);
                     }
-                    Err(e) => log::error!("не удалось начать запись: {e}"),
+                    Err(e) => {
+                        log::error!("не удалось начать запись: {e}");
+                        sound::error(cfg.sounds);
+                    }
                 }
             }
             Ptt::Up => {
@@ -118,10 +131,11 @@ fn process(recording: &audio::Recording, cfg: &config::Config) {
         }
     };
     match asr::transcribe(wav, cfg) {
-        Ok(text) if !text.trim().is_empty() => {
-            let text = if cfg.llm.enabled { llm::cleanup(&text, cfg) } else { text };
-            log::info!("распознано: {} симв.", text.chars().count());
-            insert::insert(&text, cfg);
+        Ok(raw) if !raw.trim().is_empty() => {
+            let clean = if cfg.llm.enabled { llm::cleanup(&raw, cfg) } else { raw.clone() };
+            log::info!("распознано: {} симв.", clean.chars().count());
+            insert::insert(&clean, cfg);
+            history::append(&raw, &clean);
             sound::done(cfg.sounds);
         }
         Ok(_) => {

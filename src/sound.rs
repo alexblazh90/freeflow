@@ -24,6 +24,8 @@ pub fn done(enabled: bool) {
 
 pub fn error(enabled: bool) {
     if enabled {
-        beep(300, 200);
+        // Two low beeps — clearly "failed", distinct from the single done beep.
+        beep(300, 180);
+        beep(300, 180);
     }
 }
