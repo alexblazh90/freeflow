@@ -16,7 +16,7 @@ use std::sync::mpsc;
 use std::thread;
 
 use env_logger::{Builder, Target};
-use hotkey::Ptt;
+use hotkey::{Cmd, Mode};
 use windows::core::w;
 use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, FALSE};
 use windows::Win32::System::Threading::CreateMutexW;
@@ -53,21 +53,22 @@ fn main() {
         return;
     }
     let cfg = config::load();
-    let vk = hotkey::vk_from_name(&cfg.hotkey);
+    let mode = if cfg.record_mode == "toggle" { Mode::Toggle } else { Mode::Hold };
 
-    let (tx, rx) = mpsc::channel::<Ptt>();
+    let (tx, rx) = mpsc::channel::<Cmd>();
 
     // Worker: everything heavy runs here, off the hook thread.
     thread::spawn(move || worker(rx));
 
-    let _hook = match hotkey::install(vk, tx) {
+    let _hook = match hotkey::install(&cfg.hotkey, mode, tx) {
         Ok(h) => h,
         Err(e) => {
             log::error!("failed to install keyboard hook: {e}");
             return;
         }
     };
-    log::info!("FreeFlow запущен. PTT: {} (vk=0x{:02X})", cfg.hotkey, vk);
+    let mode_ru = if mode == Mode::Toggle { "переключатель" } else { "зажатие" };
+    log::info!("FreeFlow запущен. Клавиша: {} ({mode_ru})", cfg.hotkey);
 
     // Make sure the transcription server is up, without blocking startup.
     {
@@ -94,12 +95,12 @@ fn main() {
 /// Core loop: hold PTT to record, release to transcribe, clean up and insert.
 /// Config is reloaded each event so dashboard changes (dictionary, model, cleanup,
 /// sounds…) take effect immediately, without restarting the app.
-fn worker(rx: mpsc::Receiver<Ptt>) {
+fn worker(rx: mpsc::Receiver<Cmd>) {
     let mut rec = audio::Recorder::new();
-    for ev in rx {
+    for cmd in rx {
         let cfg = config::load();
-        match ev {
-            Ptt::Down => {
+        match cmd {
+            Cmd::Begin(_mode) => {
                 match rec.start() {
                     Ok(()) => {
                         log::info!("запись началась");
@@ -111,7 +112,7 @@ fn worker(rx: mpsc::Receiver<Ptt>) {
                     }
                 }
             }
-            Ptt::Up => {
+            Cmd::End => {
                 let Some(recording) = rec.stop() else { continue };
                 if recording.duration_ms() < cfg.min_record_ms {
                     log::info!("слишком коротко ({} мс), пропуск", recording.duration_ms());

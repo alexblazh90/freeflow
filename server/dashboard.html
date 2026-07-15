@@ -48,6 +48,10 @@
   .row{display:flex;gap:16px}.row>*{flex:1}
   .check{display:flex;align-items:center;gap:10px}
   .check input{width:18px;height:18px;accent-color:var(--accent)}
+  .hkrow{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+  .hkrow select{max-width:210px}
+  .mk{display:flex;align-items:center;gap:6px;color:var(--text);font-size:14px;cursor:pointer}
+  .mk input{width:17px;height:17px;accent-color:var(--accent)}
   .save-row{display:flex;gap:10px;align-items:center;margin-top:8px}
   .status{color:var(--ok);font-size:13px}
   .chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
@@ -87,14 +91,27 @@
   <section id="settings" style="display:none">
     <div class="row">
       <div class="field">
-        <label>Горячая клавиша (зажать = запись)</label>
-        <select id="s_hotkey"></select>
-        <div class="hint">Меняется после «Перезапустить».</div>
+        <label>Режим записи</label>
+        <select id="s_recmode">
+          <option value="hold">Зажать и говорить (отпустил — стоп)</option>
+          <option value="toggle">Нажать → говорить → нажать (стоп)</option>
+        </select>
       </div>
       <div class="field">
         <label>Язык</label>
         <select id="s_lang"><option value="ru">Русский</option><option value="en">English</option><option value="auto">Авто</option></select>
       </div>
+    </div>
+    <div class="field">
+      <label>Горячая клавиша</label>
+      <div class="hkrow">
+        <label class="mk"><input type="checkbox" id="hk_ctrl"> Ctrl</label>
+        <label class="mk"><input type="checkbox" id="hk_alt"> Alt</label>
+        <label class="mk"><input type="checkbox" id="hk_shift"> Shift</label>
+        <label class="mk"><input type="checkbox" id="hk_win"> Win</label>
+        <select id="hk_main"></select>
+      </div>
+      <div class="hint">Собери сочетание. Применяется после «Перезапустить». Сейчас: <b id="hk_preview">—</b></div>
     </div>
     <div class="field check"><input type="checkbox" id="s_llm"><label style="margin:0">Причёсывать текст вторым ИИ</label></div>
     <div class="field">
@@ -184,10 +201,36 @@ async function clearHistory(){
 }
 
 // ---------- settings ----------
-const HOTKEYS=['RightCtrl','LeftCtrl','RightAlt','LeftAlt','RightShift','LeftShift','CapsLock','F9','F10','F11','F12'];
+const MAIN_KEYS=['—','Space','Tab','CapsLock','RightCtrl','LeftCtrl','RightAlt','LeftAlt','RightShift','LeftShift',
+  'F1','F2','F3','F4','F5','F6','F7','F8','F9','F10','F11','F12'].concat('ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split(''));
+$('#hk_main').innerHTML = MAIN_KEYS.map(k=>`<option value="${k==='—'?'':k}">${k}</option>`).join('');
+['hk_ctrl','hk_alt','hk_shift','hk_win','hk_main'].forEach(id=>$('#'+id).addEventListener('change',hkPreview));
+function parseHotkey(str){
+  const st={ctrl:false,alt:false,shift:false,win:false,main:''};
+  (str||'').split('+').map(s=>s.trim()).forEach(p=>{
+    const l=p.toLowerCase();
+    if(l==='ctrl'||l==='control')st.ctrl=true; else if(l==='alt')st.alt=true;
+    else if(l==='shift')st.shift=true; else if(l==='win'||l==='meta')st.win=true;
+    else if(p)st.main=p;
+  });
+  return st;
+}
+function composeHotkey(){
+  const p=[];
+  if($('#hk_ctrl').checked)p.push('Ctrl'); if($('#hk_alt').checked)p.push('Alt');
+  if($('#hk_shift').checked)p.push('Shift'); if($('#hk_win').checked)p.push('Win');
+  const m=$('#hk_main').value; if(m)p.push(m);
+  return p.join('+');
+}
+function hkPreview(){ $('#hk_preview').textContent = composeHotkey()||'—'; }
+
 async function loadConfig(){
   cfg = await (await fetch('/api/config')).json();
-  $('#s_hotkey').innerHTML = HOTKEYS.map(h=>`<option ${cfg.hotkey===h?'selected':''}>${h}</option>`).join('');
+  $('#s_recmode').value = cfg.record_mode||'hold';
+  const hk = parseHotkey(cfg.hotkey||'RightCtrl');
+  $('#hk_ctrl').checked=hk.ctrl; $('#hk_alt').checked=hk.alt;
+  $('#hk_shift').checked=hk.shift; $('#hk_win').checked=hk.win;
+  $('#hk_main').value=hk.main; hkPreview();
   $('#s_lang').value = cfg.language||'ru';
   $('#s_llm').checked = !!(cfg.llm&&cfg.llm.enabled);
   $('#s_mode').value = (cfg.insert&&cfg.insert.mode)||'paste';
@@ -202,8 +245,10 @@ async function loadConfig(){
   $('#s_llm_model').innerHTML = opts.map(m=>`<option ${m===cur?'selected':''}>${m}</option>`).join('');
 }
 async function saveSettings(){
+  const hk = composeHotkey();
+  if(!hk){ alert('Выбери хотя бы одну клавишу для сочетания.'); return; }
   const patch={
-    hotkey:$('#s_hotkey').value, language:$('#s_lang').value,
+    hotkey:hk, record_mode:$('#s_recmode').value, language:$('#s_lang').value,
     sounds:$('#s_sounds').checked, min_record_ms:parseInt($('#s_min').value)||350,
     insert:{mode:$('#s_mode').value},
     llm:{enabled:$('#s_llm').checked, model:$('#s_llm_model').value},

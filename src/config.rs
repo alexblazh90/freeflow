@@ -5,6 +5,9 @@ use std::path::PathBuf;
 pub struct Config {
     #[serde(default = "d_hotkey")]
     pub hotkey: String,
+    /// "hold" (record while held) or "toggle" (press to start, press again to stop).
+    #[serde(default = "d_mode")]
+    pub record_mode: String,
     #[serde(default = "d_lang")]
     pub language: String,
     #[serde(default)]
@@ -54,6 +57,7 @@ pub struct Insert {
 }
 
 fn d_hotkey() -> String { "RightCtrl".into() }
+fn d_mode() -> String { "hold".into() }
 fn d_lang() -> String { "ru".into() }
 fn d_asr_url() -> String { "https://api.groq.com/openai/v1".into() }
 fn d_asr_model() -> String { "whisper-large-v3-turbo".into() }
@@ -76,6 +80,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             hotkey: d_hotkey(),
+            record_mode: d_mode(),
             language: d_lang(),
             asr: Endpoint::default(),
             llm: Llm::default(),
