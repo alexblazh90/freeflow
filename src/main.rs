@@ -1,5 +1,10 @@
+mod asr;
+mod audio;
 mod config;
 mod hotkey;
+mod insert;
+mod llm;
+mod sound;
 
 use std::fs::OpenOptions;
 use std::sync::mpsc;
@@ -56,12 +61,55 @@ fn main() {
     }
 }
 
-/// Phase 1: log push-to-talk edges. Phases 2-3 wire record -> transcribe -> paste.
-fn worker(_cfg: config::Config, rx: mpsc::Receiver<Ptt>) {
+/// Core loop: hold PTT to record, release to transcribe, clean up and insert.
+fn worker(cfg: config::Config, rx: mpsc::Receiver<Ptt>) {
+    let mut rec = audio::Recorder::new();
     for ev in rx {
         match ev {
-            Ptt::Down => log::info!("PTT down - запись началась"),
-            Ptt::Up => log::info!("PTT up - запись остановлена"),
+            Ptt::Down => {
+                match rec.start() {
+                    Ok(()) => {
+                        log::info!("запись началась");
+                        sound::start(cfg.sounds);
+                    }
+                    Err(e) => log::error!("не удалось начать запись: {e}"),
+                }
+            }
+            Ptt::Up => {
+                let Some(recording) = rec.stop() else { continue };
+                if recording.duration_ms() < cfg.min_record_ms {
+                    log::info!("слишком коротко ({} мс), пропуск", recording.duration_ms());
+                    continue;
+                }
+                process(&recording, &cfg);
+            }
+        }
+    }
+}
+
+fn process(recording: &audio::Recording, cfg: &config::Config) {
+    let wav = match recording.to_wav() {
+        Ok(w) => w,
+        Err(e) => {
+            log::error!("не удалось собрать WAV: {e}");
+            sound::error(cfg.sounds);
+            return;
+        }
+    };
+    match asr::transcribe(wav, cfg) {
+        Ok(text) if !text.trim().is_empty() => {
+            let text = if cfg.llm.enabled { llm::cleanup(&text, cfg) } else { text };
+            log::info!("распознано: {} симв.", text.chars().count());
+            insert::insert(&text, cfg);
+            sound::done(cfg.sounds);
+        }
+        Ok(_) => {
+            log::info!("пустой результат распознавания");
+            sound::error(cfg.sounds);
+        }
+        Err(e) => {
+            log::error!("ошибка распознавания: {e}");
+            sound::error(cfg.sounds);
         }
     }
 }
