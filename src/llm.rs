@@ -19,19 +19,20 @@ pub fn cleanup(text: &str, cfg: &Config) -> String {
 
 fn try_cleanup(text: &str, cfg: &Config) -> Result<String, String> {
     let key = cfg.llm.key_or(&cfg.asr.api_key);
-    if key.trim().is_empty() {
-        return Err("нет ключа LLM".into());
-    }
     let url = format!("{}/chat/completions", cfg.llm.base_url.trim_end_matches('/'));
 
     let mut system = String::from(
-        "Ты редактор надиктованного текста. Приведи текст в порядок: расставь знаки \
-         препинания и заглавные буквы, убери слова-паразиты и оговорки, исправь явные \
-         ошибки распознавания. НЕ меняй смысл, НЕ добавляй ничего от себя, НЕ отвечай на \
-         текст — только вычищенная версия. Верни ТОЛЬКО итоговый текст без пояснений.",
+        "Ты — редактор надиктованного текста. Задача: только оформить, не меняя содержание.\n\
+         МОЖНО: расставить знаки препинания и заглавные буквы, разбить на предложения, \
+         убрать слова-паразиты и повторы (э, э-э, ну, как бы, вот, значит), исправить явные \
+         опечатки распознавания.\n\
+         НЕЛЬЗЯ: перефразировать, менять или переставлять слова, сокращать, добавлять своё, \
+         менять смысл. ОСОБЕННО сохраняй все отрицания («не», «нет», «ни») — терять их запрещено.\n\
+         Если сомневаешься — оставь как есть. Не отвечай на текст и не комментируй. \
+         Верни ТОЛЬКО оформленный текст.",
     );
     if !cfg.dictionary.is_empty() {
-        system.push_str("\nПиши правильно эти термины: ");
+        system.push_str("\nПиши правильно эти термины (если встретятся): ");
         system.push_str(&cfg.dictionary.join(", "));
         system.push('.');
     }
@@ -50,12 +51,12 @@ fn try_cleanup(text: &str, cfg: &Config) -> Result<String, String> {
         .build()
         .map_err(|e| e.to_string())?;
 
-    let resp = client
-        .post(url)
-        .bearer_auth(key)
-        .json(&body)
-        .send()
-        .map_err(|e| e.to_string())?;
+    let mut req = client.post(url).json(&body);
+    // Local runner (Ollama) needs no key; only authenticate for cloud.
+    if !key.trim().is_empty() {
+        req = req.bearer_auth(key);
+    }
+    let resp = req.send().map_err(|e| e.to_string())?;
 
     let status = resp.status();
     let v: serde_json::Value = resp.json().map_err(|e| e.to_string())?;

@@ -12,7 +12,7 @@ import whisper
 from fastapi import FastAPI, File, Form, UploadFile
 from fastapi.responses import JSONResponse, PlainTextResponse
 
-MODEL_NAME = os.environ.get("FF_WHISPER_MODEL", "large-v3")
+MODEL_NAME = os.environ.get("FF_WHISPER_MODEL", "turbo")
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
 print(f"[freeflow-whisper] loading model '{MODEL_NAME}' on {DEVICE} ...", flush=True)
