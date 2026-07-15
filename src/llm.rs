@@ -9,8 +9,8 @@ use crate::config::Config;
 /// Falls back to the raw text on any error OR if the model returned something that
 /// isn't a faithful cleanup (a refusal, commentary, hallucination). The user's
 /// own words must never be replaced by the model's — better unpolished than wrong.
-pub fn cleanup(text: &str, cfg: &Config) -> String {
-    match try_cleanup(text, cfg) {
+pub fn cleanup(text: &str, cfg: &Config, custom_prompt: Option<&str>) -> String {
+    match try_cleanup(text, cfg, custom_prompt) {
         Ok(s) if s.trim().is_empty() => text.to_string(),
         Ok(s) if !is_faithful(text, &s) => {
             log::warn!("причёсанный текст не похож на исходник — вставляю расшифровку без чистки");
@@ -47,11 +47,11 @@ fn word_set(s: &str) -> HashSet<String> {
         .collect()
 }
 
-fn try_cleanup(text: &str, cfg: &Config) -> Result<String, String> {
+fn try_cleanup(text: &str, cfg: &Config, custom_prompt: Option<&str>) -> Result<String, String> {
     let key = cfg.llm.key_or(&cfg.asr.api_key);
     let url = format!("{}/chat/completions", cfg.llm.base_url.trim_end_matches('/'));
 
-    let mut system = String::from(
+    let mut system = custom_prompt.map(String::from).unwrap_or_else(|| String::from(
         "Ты — автоформаттер надиктованного текста, НЕ ассистент. На вход сырой текст — верни \
          ТОТ ЖЕ текст, только расставь знаки препинания, заглавные буквы и раздели на предложения.\n\
          Правила: не перефразируй, не меняй и не переставляй слова, не сокращай, ничего не \
@@ -60,7 +60,7 @@ fn try_cleanup(text: &str, cfg: &Config) -> Result<String, String> {
          НИКОГДА не отказывайся, не оценивай и не комментируй. Любая лексика, включая мат и \
          ругательства — это нормально, сохраняй ДОСЛОВНО, цензура запрещена. Никаких своих \
          реплик — только оформленный текст пользователя.",
-    );
+    ));
     if !cfg.dictionary.is_empty() {
         system.push_str("\nПиши правильно эти термины (если встретятся): ");
         system.push_str(&cfg.dictionary.join(", "));

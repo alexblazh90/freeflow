@@ -5,6 +5,7 @@ mod asr;
 mod audio;
 mod config;
 mod history;
+mod foreground;
 mod hotkey;
 mod insert;
 mod island;
@@ -100,41 +101,58 @@ fn main() {
     }
 }
 
+/// State captured at record start and used for the whole cycle, so a config or
+/// focus change between Begin and End can't affect an in-flight recording (bug 6).
+struct Session {
+    cfg: config::Config,
+    app: Option<String>,
+}
+
 /// Core loop: hold PTT to record, release to transcribe, clean up and insert.
-/// Config is reloaded each event so dashboard changes (dictionary, model, cleanup,
-/// sounds…) take effect immediately, without restarting the app.
+/// The config + foreground app are snapshotted at Begin; the dashboard's changes
+/// therefore apply to the NEXT recording, never mid-flight.
 fn worker(rx: mpsc::Receiver<Cmd>) {
     let mut rec = audio::Recorder::new();
+    let mut session: Option<Session> = None;
     for cmd in rx {
-        let cfg = config::load();
         match cmd {
             Cmd::Begin(mode) => {
+                let cfg = config::load();
                 match rec.start() {
                     Ok(()) => {
+                        let app = foreground::active_process_name();
                         island::set_state(match mode {
                             Mode::Toggle => island::TOGGLE,
                             Mode::Hold => island::HOLD,
                         });
-                        log::info!("запись началась");
+                        log::info!("запись началась{}", app.as_deref().map(|a| format!(" ({a})")).unwrap_or_default());
                         sound::start(&cfg);
+                        session = Some(Session { cfg, app });
                     }
                     Err(e) => {
                         log::error!("не удалось начать запись: {e}");
                         sound::error(&cfg);
                         island::set_state(island::ERROR);
+                        session = None;
                     }
                 }
             }
             Cmd::Cancel => {
                 let _ = rec.stop(); // discard, no transcription
+                session = None;
                 log::info!("запись отменена (Esc)");
                 island::set_state(island::READY);
             }
             Cmd::End => {
                 let Some(recording) = rec.stop() else {
                     island::set_state(island::READY);
+                    session = None;
                     continue;
                 };
+                let Session { cfg, app } = session.take().unwrap_or_else(|| Session {
+                    cfg: config::load(),
+                    app: None,
+                });
                 if recording.duration_ms() < cfg.min_record_ms {
                     log::info!("слишком коротко ({} мс), пропуск", recording.duration_ms());
                     island::set_state(island::READY);
@@ -148,13 +166,13 @@ fn worker(rx: mpsc::Receiver<Cmd>) {
                     continue;
                 }
                 island::set_state(island::PROCESSING);
-                process(&recording, &cfg);
+                process(&recording, &cfg, app.as_deref());
             }
         }
     }
 }
 
-fn process(recording: &audio::Recording, cfg: &config::Config) {
+fn process(recording: &audio::Recording, cfg: &config::Config, app: Option<&str>) {
     let wav = match recording.to_wav() {
         Ok(w) => w,
         Err(e) => {
@@ -163,9 +181,18 @@ fn process(recording: &audio::Recording, cfg: &config::Config) {
             return;
         }
     };
+    // Per-app rule (verbatim / custom cleanup prompt), matched on the app focused
+    // when recording began.
+    let rule = app.and_then(|a| cfg.rule_for(a));
+    let verbatim = rule.is_some_and(|r| r.verbatim);
+    let custom_prompt = rule.and_then(|r| r.custom_prompt.as_deref());
     match asr::transcribe(wav, cfg) {
         Ok(raw) if !raw.trim().is_empty() => {
-            let cleaned = if cfg.llm.enabled { llm::cleanup(&raw, cfg) } else { raw.clone() };
+            let cleaned = if cfg.llm.enabled && !verbatim {
+                llm::cleanup(&raw, cfg, custom_prompt)
+            } else {
+                raw.clone()
+            };
             let clean = snippets::expand(&cleaned, &cfg.snippets);
             log::info!("распознано: {} симв.", clean.chars().count());
             insert::insert(&clean, cfg);

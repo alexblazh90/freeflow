@@ -21,6 +21,9 @@ pub struct Config {
     /// Text auto-replacements applied after cleanup ("мой адрес" → full address).
     #[serde(default)]
     pub snippets: Vec<Snippet>,
+    /// Per-app behaviour, matched by foreground exe name at record start.
+    #[serde(default)]
+    pub app_rules: Vec<AppRule>,
     #[serde(default = "d_true")]
     pub sounds: bool,
     /// Sound pack folder name under assets/sounds; "default" = the root pack.
@@ -59,6 +62,30 @@ pub struct Llm {
 pub struct Snippet {
     pub trigger: String,
     pub replacement: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppRule {
+    /// Substring matched (case-insensitive) against the foreground exe name,
+    /// e.g. "code.exe" or "terminal".
+    pub process_match: String,
+    /// Skip LLM cleanup — insert the raw transcript verbatim.
+    #[serde(default)]
+    pub verbatim: bool,
+    /// Override the cleanup system prompt for this app (ignored if verbatim).
+    #[serde(default)]
+    pub custom_prompt: Option<String>,
+}
+
+impl Config {
+    /// First app-rule whose `process_match` is a substring of `app` (both lowercased).
+    pub fn rule_for<'a>(&'a self, app: &str) -> Option<&'a AppRule> {
+        let app = app.to_lowercase();
+        self.app_rules.iter().find(|r| {
+            let m = r.process_match.trim().to_lowercase();
+            !m.is_empty() && app.contains(&m)
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -104,6 +131,7 @@ impl Default for Config {
             insert: Insert::default(),
             dictionary: Vec::new(),
             snippets: Vec::new(),
+            app_rules: Vec::new(),
             sounds: true,
             sound_pack: d_sound_pack(),
             island_renderer: d_island_renderer(),
@@ -151,6 +179,31 @@ pub fn assets_dir() -> PathBuf {
 
 pub fn config_path() -> PathBuf {
     config_dir().join("config.json")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rule(m: &str, verbatim: bool) -> AppRule {
+        AppRule { process_match: m.into(), verbatim, custom_prompt: None }
+    }
+
+    #[test]
+    fn rule_for_matches_case_insensitive_substring() {
+        let mut cfg = Config::default();
+        cfg.app_rules = vec![rule("terminal", true), rule("Code.exe", false)];
+        assert!(cfg.rule_for("WindowsTerminal.exe").unwrap().verbatim);
+        assert!(!cfg.rule_for("code.exe").unwrap().verbatim);
+        assert!(cfg.rule_for("notepad.exe").is_none());
+    }
+
+    #[test]
+    fn rule_for_ignores_blank_match() {
+        let mut cfg = Config::default();
+        cfg.app_rules = vec![rule("  ", true)];
+        assert!(cfg.rule_for("anything.exe").is_none());
+    }
 }
 
 /// Load config; if the file is missing, write defaults and return them.

@@ -83,6 +83,7 @@
     <button data-tab="settings">Настройки</button>
     <button data-tab="dict">Словарь</button>
     <button data-tab="snip">Автозамены</button>
+    <button data-tab="apps">Программы</button>
   </nav>
 </header>
 
@@ -179,18 +180,40 @@
     </div>
     <div class="save-row"><button class="btn accent" onclick="saveSnips()">Сохранить автозамены</button><span class="status" id="snipStatus"></span></div>
   </section>
+
+  <section id="apps" style="display:none">
+    <p class="hint" style="margin-top:0">Правила под программу. По имени окна (напр. <b>WindowsTerminal.exe</b>, <b>Code.exe</b>) — вставлять сырой текст без чистки, либо своя инструкция причёсывателю. Программа определяется в момент старта записи.</p>
+    <div id="appList"></div>
+    <div style="background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin-top:12px">
+      <div class="row">
+        <div class="field" style="margin-bottom:12px">
+          <label>Имя программы (часть)</label>
+          <input type="text" id="apMatch" placeholder="напр. WindowsTerminal.exe">
+        </div>
+        <div class="field check" style="align-items:flex-end;padding-bottom:12px">
+          <input type="checkbox" id="apVerbatim"><label style="margin:0">Сырой текст (без причёсывания)</label>
+        </div>
+      </div>
+      <div class="field" style="margin-bottom:12px">
+        <label>Своя инструкция причёсывателю (необязательно, игнорируется при «сыром»)</label>
+        <input type="text" id="apPrompt" placeholder="напр. Оформи как код-комментарий, без заглавных">
+      </div>
+      <button class="btn" onclick="addRule()">Добавить правило</button>
+    </div>
+    <div class="save-row"><button class="btn accent" onclick="saveRules()">Сохранить правила</button><span class="status" id="appStatus"></span></div>
+  </section>
 </main>
 
 <div class="toast" id="toast"></div>
 
 <script>
 const $ = s => document.querySelector(s);
-let cfg = {}, dict = [], snips = [];
+let cfg = {}, dict = [], snips = [], rules = [];
 
 // tabs
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('active',x===b));
-  ['history','settings','dict','snip'].forEach(t=>$('#'+t).style.display=(t===b.dataset.tab)?'block':'none');
+  ['history','settings','dict','snip','apps'].forEach(t=>$('#'+t).style.display=(t===b.dataset.tab)?'block':'none');
 });
 
 function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),1600);}
@@ -364,6 +387,8 @@ async function loadConfig(){
   renderDict();
   snips = Array.isArray(cfg.snippets)?cfg.snippets.slice():[];
   renderSnips();
+  rules = Array.isArray(cfg.app_rules)?cfg.app_rules.slice():[];
+  renderRules();
   const models = (await (await fetch('/api/ollama-models')).json()).models||[];
   const cur = (cfg.llm&&cfg.llm.model)||'';
   const opts = models.length?models:[cur].filter(Boolean);
@@ -427,6 +452,35 @@ function rmSnip(i){ snips.splice(i,1); renderSnips(); }
 async function saveSnips(){
   await fetch('/api/config',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({snippets:snips})});
   $('#snipStatus').textContent='Сохранено';setTimeout(()=>$('#snipStatus').textContent='',3000);
+}
+
+// ---------- per-app rules ----------
+function renderRules(){
+  $('#appList').innerHTML = rules.length ? rules.map((r,i)=>{
+    const mode = r.verbatim ? 'сырой текст' : (r.custom_prompt ? 'своя инструкция' : 'обычная чистка');
+    const extra = !r.verbatim && r.custom_prompt ? `<div class="raw" style="display:block">${esc(r.custom_prompt)}</div>` : '';
+    return `<div class="entry" style="align-items:center">
+      <div class="body">
+        <div style="display:flex;gap:10px;align-items:center">
+          <span class="kbd" style="height:auto;padding:4px 10px">${esc(r.process_match)}</span>
+          <span class="hint" style="margin:0">— ${mode}</span>
+        </div>${extra}
+      </div>
+      <div class="acts" style="opacity:1"><button class="iconbtn del" title="Удалить" onclick="rmRule(${i})">🗑</button></div>
+    </div>`;
+  }).join('') : '<span class="hint">Пусто — везде одинаковая обработка.</span>';
+}
+function addRule(){
+  const m=$('#apMatch').value.trim();
+  if(!m) return;
+  const p=$('#apPrompt').value.trim();
+  rules.push({process_match:m, verbatim:$('#apVerbatim').checked, custom_prompt:p||null});
+  $('#apMatch').value=''; $('#apPrompt').value=''; $('#apVerbatim').checked=false; renderRules();
+}
+function rmRule(i){ rules.splice(i,1); renderRules(); }
+async function saveRules(){
+  await fetch('/api/config',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({app_rules:rules})});
+  $('#appStatus').textContent='Сохранено';setTimeout(()=>$('#appStatus').textContent='',3000);
 }
 
 loadHistory(); loadConfig();
