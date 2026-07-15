@@ -1,24 +1,27 @@
-// Floating always-on-top indicator (like a Dynamic Island). Shows app state:
-// ready → a small bar; recording → a live waveform driven by the mic level;
-// toggle recording → waveform flanked by ✕ / ✓; processing → a spinner;
-// error → a red bar for ~2s. Drawn with GDI, runs on the main message loop.
+// Small always-on-top indicator (a compact pill, ~Wispr-sized). Shows app state:
+// ready → a short dim bar; recording → a live waveform driven by the mic level;
+// processing → a spinner; error → a red bar for ~2s. Draggable: click and drag it
+// anywhere; the position is remembered between launches. Drawn with GDI, runs on
+// the main message loop.
 use core::ffi::c_void;
 use std::f32::consts::TAU;
-use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU8, Ordering};
 
 use windows::core::w;
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CreatePen, CreateRoundRectRgn, CreateSolidBrush, DeleteObject, EndPaint, FillRect,
-    GetStockObject, InvalidateRect, LineTo, MoveToEx, SelectObject, SetWindowRgn, HDC, NULL_PEN,
-    PAINTSTRUCT, PS_SOLID,
+    BeginPaint, CreateRoundRectRgn, CreateSolidBrush, DeleteObject, EndPaint, FillRect,
+    GetStockObject, InvalidateRect, SelectObject, SetWindowRgn, HDC, NULL_PEN, PAINTSTRUCT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, GetClientRect, LoadCursorW, RegisterClassW, SetTimer,
-    ShowWindow, SystemParametersInfoW, CS_HREDRAW, CS_VREDRAW, IDC_ARROW, SPI_GETWORKAREA,
-    SW_SHOWNOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_PAINT, WM_TIMER, WNDCLASSW,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, GetClientRect, GetCursorPos, GetWindowRect, LoadCursorW,
+    RegisterClassW, SetTimer, SetWindowPos, ShowWindow,
+    SystemParametersInfoW, CS_HREDRAW, CS_VREDRAW, HWND_TOPMOST, IDC_SIZEALL, SPI_GETWORKAREA,
+    SWP_NOACTIVATE, SWP_NOSIZE, SW_SHOWNOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
 
 pub const READY: u8 = 0;
@@ -31,6 +34,11 @@ static STATE: AtomicU8 = AtomicU8::new(READY);
 static FRAME: AtomicU32 = AtomicU32::new(0);
 static ERROR_AT: AtomicU32 = AtomicU32::new(0);
 
+// Drag state.
+static DRAGGING: AtomicBool = AtomicBool::new(false);
+static DRAG_DX: AtomicI32 = AtomicI32::new(0);
+static DRAG_DY: AtomicI32 = AtomicI32::new(0);
+
 pub fn set_state(s: u8) {
     if s == ERROR {
         ERROR_AT.store(FRAME.load(Ordering::Relaxed), Ordering::Relaxed);
@@ -38,8 +46,27 @@ pub fn set_state(s: u8) {
     STATE.store(s, Ordering::Relaxed);
 }
 
-const W: i32 = 168;
-const H: i32 = 46;
+const W: i32 = 116;
+const H: i32 = 30;
+
+fn pos_file() -> std::path::PathBuf {
+    crate::config::config_dir().join("island.pos")
+}
+
+/// Saved "x y", clamped to the work area; None → default bottom-center.
+fn load_pos(wa: &RECT) -> Option<(i32, i32)> {
+    let text = std::fs::read_to_string(pos_file()).ok()?;
+    let mut it = text.split_whitespace();
+    let x: i32 = it.next()?.parse().ok()?;
+    let y: i32 = it.next()?.parse().ok()?;
+    let x = x.clamp(wa.left, wa.right - W);
+    let y = y.clamp(wa.top, wa.bottom - H);
+    Some((x, y))
+}
+
+fn save_pos(x: i32, y: i32) {
+    let _ = std::fs::write(pos_file(), format!("{x} {y}"));
+}
 
 pub fn create() {
     unsafe {
@@ -50,7 +77,7 @@ pub fn create() {
             lpfnWndProc: Some(wndproc),
             hInstance: hinst.into(),
             lpszClassName: class,
-            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            hCursor: LoadCursorW(None, IDC_SIZEALL).unwrap_or_default(),
             ..Default::default()
         };
         RegisterClassW(&wc);
@@ -62,8 +89,9 @@ pub fn create() {
             Some(&mut wa as *mut RECT as *mut c_void),
             SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
         );
-        let x = wa.left + (wa.right - wa.left) / 2 - W / 2;
-        let y = wa.bottom - H - 14;
+        let (x, y) = load_pos(&wa).unwrap_or_else(|| {
+            (wa.left + (wa.right - wa.left) / 2 - W / 2, wa.bottom - H - 14)
+        });
 
         let hwnd = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
@@ -92,6 +120,33 @@ pub fn create() {
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
+        WM_LBUTTONDOWN => {
+            let mut rc = RECT::default();
+            let _ = GetWindowRect(hwnd, &mut rc);
+            let mut pt = POINT::default();
+            let _ = GetCursorPos(&mut pt);
+            DRAG_DX.store(pt.x - rc.left, Ordering::Relaxed);
+            DRAG_DY.store(pt.y - rc.top, Ordering::Relaxed);
+            DRAGGING.store(true, Ordering::Relaxed);
+            SetCapture(hwnd);
+            LRESULT(0)
+        }
+        WM_MOUSEMOVE if DRAGGING.load(Ordering::Relaxed) => {
+            let mut pt = POINT::default();
+            let _ = GetCursorPos(&mut pt);
+            let x = pt.x - DRAG_DX.load(Ordering::Relaxed);
+            let y = pt.y - DRAG_DY.load(Ordering::Relaxed);
+            let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+            LRESULT(0)
+        }
+        WM_LBUTTONUP if DRAGGING.load(Ordering::Relaxed) => {
+            DRAGGING.store(false, Ordering::Relaxed);
+            let _ = ReleaseCapture();
+            let mut rc = RECT::default();
+            let _ = GetWindowRect(hwnd, &mut rc);
+            save_pos(rc.left, rc.top);
+            LRESULT(0)
+        }
         WM_TIMER => {
             let f = FRAME.fetch_add(1, Ordering::Relaxed) + 1;
             if STATE.load(Ordering::Relaxed) == ERROR
@@ -128,19 +183,18 @@ unsafe fn paint(hwnd: HWND) {
     let cy = (rc.bottom - rc.top) / 2;
     let frame = FRAME.load(Ordering::Relaxed);
     match STATE.load(Ordering::Relaxed) {
-        HOLD => draw_wave(hdc, rc, frame, false),
-        TOGGLE => draw_wave(hdc, rc, frame, true),
+        HOLD | TOGGLE => draw_wave(hdc, rc, frame),
         PROCESSING => draw_spinner(hdc, cx, cy, frame),
         ERROR => {
             let b = CreateSolidBrush(rgb(230, 70, 70));
-            let bar = RECT { left: cx - 24, top: cy - 3, right: cx + 24, bottom: cy + 3 };
+            let bar = RECT { left: cx - 16, top: cy - 2, right: cx + 16, bottom: cy + 2 };
             FillRect(hdc, &bar, b);
             let _ = DeleteObject(b);
         }
         _ => {
-            // ready — small gray bar
-            let b = CreateSolidBrush(rgb(90, 90, 100));
-            let bar = RECT { left: cx - 22, top: cy - 3, right: cx + 22, bottom: cy + 3 };
+            // ready — short dim bar, unobtrusive
+            let b = CreateSolidBrush(rgb(80, 80, 90));
+            let bar = RECT { left: cx - 12, top: cy - 2, right: cx + 12, bottom: cy + 2 };
             FillRect(hdc, &bar, b);
             let _ = DeleteObject(b);
         }
@@ -148,57 +202,31 @@ unsafe fn paint(hwnd: HWND) {
     let _ = EndPaint(hwnd, &ps);
 }
 
-unsafe fn draw_wave(hdc: HDC, rc: RECT, frame: u32, toggle: bool) {
+unsafe fn draw_wave(hdc: HDC, rc: RECT, frame: u32) {
     let level = (crate::audio::current_level() * 3.5).min(1.0);
-    let n = 9i32;
-    let bw = 4i32;
-    let gap = 4i32;
+    let n = 7i32;
+    let bw = 3i32;
+    let gap = 3i32;
     let total = n * bw + (n - 1) * gap;
     let cy = (rc.bottom - rc.top) / 2;
-    let maxh = (rc.bottom - rc.top) - 16;
+    let maxh = (rc.bottom - rc.top) - 12;
     let mut x = (rc.right - rc.left) / 2 - total / 2;
 
     let orange = CreateSolidBrush(rgb(245, 145, 30));
     for i in 0..n {
         let phase = i as f32 * 0.7 + frame as f32 * 0.35;
         let osc = 0.45 + 0.55 * (phase.sin() * 0.5 + 0.5);
-        let h = (6.0 + level * maxh as f32 * osc) as i32;
+        let h = (4.0 + level * maxh as f32 * osc) as i32;
         let bar = RECT { left: x, top: cy - h / 2, right: x + bw, bottom: cy + h / 2 };
         FillRect(hdc, &bar, orange);
         x += bw + gap;
     }
     let _ = DeleteObject(orange);
-
-    if toggle {
-        draw_x(hdc, 17, cy);
-        draw_check(hdc, rc.right - 20, cy);
-    }
-}
-
-unsafe fn draw_x(hdc: HDC, cx: i32, cy: i32) {
-    let pen = CreatePen(PS_SOLID, 2, rgb(150, 150, 158));
-    let old = SelectObject(hdc, pen);
-    let _ = MoveToEx(hdc, cx - 5, cy - 5, None);
-    let _ = LineTo(hdc, cx + 5, cy + 5);
-    let _ = MoveToEx(hdc, cx + 5, cy - 5, None);
-    let _ = LineTo(hdc, cx - 5, cy + 5);
-    SelectObject(hdc, old);
-    let _ = DeleteObject(pen);
-}
-
-unsafe fn draw_check(hdc: HDC, cx: i32, cy: i32) {
-    let pen = CreatePen(PS_SOLID, 2, rgb(245, 145, 30));
-    let old = SelectObject(hdc, pen);
-    let _ = MoveToEx(hdc, cx - 6, cy, None);
-    let _ = LineTo(hdc, cx - 1, cy + 5);
-    let _ = LineTo(hdc, cx + 7, cy - 6);
-    SelectObject(hdc, old);
-    let _ = DeleteObject(pen);
 }
 
 unsafe fn draw_spinner(hdc: HDC, cx: i32, cy: i32, frame: u32) {
     let n = 8i32;
-    let r = 11.0f32;
+    let r = 8.0f32;
     let head = (frame as f32 * 0.35) % n as f32;
     let null_pen = GetStockObject(NULL_PEN);
     let old_pen = SelectObject(hdc, null_pen);
@@ -211,7 +239,6 @@ unsafe fn draw_spinner(hdc: HDC, cx: i32, cy: i32, frame: u32) {
         let v = (60.0 + 195.0 * bright) as u32;
         let br = CreateSolidBrush(rgb(v, (v as f32 * 0.75) as u32, 30));
         let ob = SelectObject(hdc, br);
-        // small filled square as a dot
         let d = RECT { left: px - 2, top: py - 2, right: px + 2, bottom: py + 2 };
         FillRect(hdc, &d, br);
         SelectObject(hdc, ob);
