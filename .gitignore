@@ -1,1 +1,6 @@
 /target
+/server/.venv
+/server/__pycache__
+*.log
+*.pyc
+/scratchpad
