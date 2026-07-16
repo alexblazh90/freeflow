@@ -310,6 +310,10 @@ fn save_pos(x: i32, y: i32) {
 }
 
 pub fn create() {
+    // "Show Flow Bar at all times" off → don't create the window at all.
+    if !crate::config::load().show_island {
+        return;
+    }
     register_font(&crate::config::assets_dir().join("fonts").join("Figtree-VariableFont_wght.ttf"));
     unsafe {
         let hinst = GetModuleHandleW(None).unwrap();

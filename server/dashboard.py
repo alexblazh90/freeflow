@@ -180,6 +180,40 @@ def api_ollama_models():
         return {"models": []}
 
 
+STARTUP_DIR = Path(APPDATA) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+STARTUP_LNK = STARTUP_DIR / "FreeFlow.lnk"
+
+
+@router.get("/api/autostart")
+def api_autostart_get():
+    return {"enabled": STARTUP_LNK.exists()}
+
+
+@router.post("/api/autostart")
+async def api_autostart_set(req: Request):
+    """Toggle the Startup-folder shortcut so FreeFlow launches at login."""
+    body = await req.json()
+    enable = bool(body.get("enabled"))
+    if enable:
+        if not STARTUP_LNK.exists():
+            launcher = ROOT / "launch-freeflow.vbs"
+            ps = (
+                "$w=New-Object -ComObject WScript.Shell;"
+                f"$s=$w.CreateShortcut('{STARTUP_LNK}');"
+                "$s.TargetPath='wscript.exe';"
+                f"$s.Arguments='\"{launcher}\"';"
+                f"$s.WorkingDirectory='{ROOT}';"
+                "$s.Save()"
+            )
+            subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True)
+    else:
+        try:
+            STARTUP_LNK.unlink(missing_ok=True)
+        except Exception:
+            pass
+    return {"ok": True, "enabled": STARTUP_LNK.exists()}
+
+
 @router.post("/api/restart")
 def api_restart():
     try:

@@ -37,6 +37,10 @@ pub struct Config {
     /// "web" (WebView2, Wispr visuals) or "gdi" (lightweight fallback renderer).
     #[serde(default = "d_island_renderer")]
     pub island_renderer: String,
+    /// Show the floating island at all times (Wispr's "Show Flow Bar"). When
+    /// false the island stays hidden. Applied on restart.
+    #[serde(default = "d_true")]
+    pub show_island: bool,
     #[serde(default = "d_min_record")]
     pub min_record_ms: u64,
     /// Pre-roll: keep this many ms of audio captured BEFORE the hotkey so the
@@ -178,6 +182,7 @@ impl Default for Config {
             sounds: true,
             sound_pack: d_sound_pack(),
             island_renderer: d_island_renderer(),
+            show_island: true,
             min_record_ms: d_min_record(),
             pre_roll_ms: 0,
         }
