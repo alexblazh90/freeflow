@@ -33,11 +33,12 @@ let frame = 0;
 function tick() {
   if (state === HOLD || state === TOGGLE) {
     frame++;
-    const amp = Math.min(1, level * 3.5);
+    const amp = Math.min(1, level * 3.2);
     for (let i = 0; i < bars.length; i++) {
-      const phase = i * 0.9 + frame * 0.25;
-      const osc = 0.45 + 0.55 * (Math.sin(phase) * 0.5 + 0.5);
-      const h = 4 + amp * 20 * osc;
+      const phase = i * 0.9 + frame * 0.28;
+      const osc = 0.5 + 0.5 * Math.sin(phase);
+      // base keeps the bars gently alive even in silence, like Wispr
+      const h = 5 + (0.16 + amp * 0.84) * 28 * osc;
       bars[i].style.height = h.toFixed(1) + 'px';
     }
   }

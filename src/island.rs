@@ -61,14 +61,22 @@ const W: i32 = 116;
 const H: i32 = 30;
 
 // Web pill logical sizes (CSS px; WebView2 scales to DPI). The window hugs the
-// pill so transparent margins never eat clicks.
-const LOGICAL_H: i32 = 38;
+// pill so transparent margins never eat clicks. Idle is small; recording grows
+// to a full ~46px-tall pill like Wispr's.
 fn logical_w(state: u8) -> i32 {
     match state {
-        HOLD | TOGGLE => 156,
-        PROCESSING => 92,
-        ERROR => 88,
-        _ => 80, // ready / paused
+        HOLD | TOGGLE => 176,
+        PROCESSING => 104,
+        ERROR => 96,
+        PAUSED => 60,
+        _ => 50, // ready
+    }
+}
+fn logical_h(state: u8) -> i32 {
+    match state {
+        HOLD | TOGGLE | PROCESSING => 46,
+        ERROR => 32,
+        _ => 22, // ready / paused
     }
 }
 
@@ -161,7 +169,7 @@ pub fn create() {
 unsafe fn size_web(hwnd: HWND, state: u8) {
     let scale = (GetDpiForWindow(hwnd) as f32 / 96.0).max(1.0);
     let w = (logical_w(state) as f32 * scale) as i32;
-    let h = (LOGICAL_H as f32 * scale) as i32;
+    let h = (logical_h(state) as f32 * scale) as i32;
     let mut rc = RECT::default();
     let _ = GetWindowRect(hwnd, &mut rc);
     let cx = (rc.left + rc.right) / 2;

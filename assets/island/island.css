@@ -1,10 +1,11 @@
-/* FreeFlow island — visuals ported 1:1 from Wispr Flow design tokens
-   (see assets/DESIGN-NOTES.md). All sizes in CSS px = logical px; WebView2
-   rasterizes to the monitor DPI, so the pill stays crisp at any scale. */
+/* FreeFlow island — Wispr-styled pill. Colours/easing from assets/DESIGN-NOTES.md.
+   The Rust window hugs the pill and resizes per state; the pill fills the window
+   and is a full stadium (border-radius:999px) at every size. */
 :root {
   --sand-100: #1a1a1a;   /* pill background (dark) */
+  --sand-500: #333331;
   --sand-600: #464544;   /* border */
-  --sand-700: #71716e;   /* idle bar */
+  --sand-700: #8a8a86;   /* idle bar */
   --destructive: #f87171;
   --spring: linear(0, 0.005, 0.019 1.8%, 0.079 3.9%, 0.476 13.5%, 0.663 19.1%,
     0.738 22%, 0.8 25.1%, 0.852 28.4%, 0.894 32%, 0.928 36%, 0.953 40.5%,
@@ -14,110 +15,78 @@
 * { margin: 0; padding: 0; box-sizing: border-box; }
 
 html, body {
-  width: 100%;
-  height: 100%;
+  width: 100%; height: 100%;
   background: transparent;
   overflow: hidden;
   font-family: Figtree, sans-serif;
   cursor: default;
-  -webkit-user-select: none;
-  user-select: none;
+  -webkit-user-select: none; user-select: none;
 }
+body { display: flex; align-items: center; justify-content: center; }
 
-body {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-/* Rounded pill; clips the spinning rainbow ring. Grows/shrinks between states
-   with Wispr's spring easing. */
+/* The pill fills the window; window size = state size. */
 .pill {
   position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 30px;
-  min-width: 72px;
-  padding: 0;
-  border-radius: 16px;
+  width: 100%; height: 100%;
+  border-radius: 999px;
   background: var(--sand-100);
   overflow: hidden;
-  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.4), 0 4px 6px -4px rgba(0, 0, 0, 0.3);
-  transition: min-width 320ms var(--spring), height 320ms var(--spring);
+  box-shadow: 0 6px 16px -4px rgba(0,0,0,.55), 0 2px 6px -2px rgba(0,0,0,.4);
 }
 
 /* Signature Wispr rainbow ring — a big conic gradient rotating behind the pill,
-   revealed only as a 1px rim because .inner sits on top inset by 1px. */
+   shown only as a ~1.5px rim because .inner sits on top inset by 1.5px. */
 .ring {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 360px;
-  height: 360px;
+  position: absolute; left: 50%; top: 50%;
+  width: 300px; height: 300px;
   transform: translate(-50%, -50%) rotate(0deg);
   background: conic-gradient(from 0deg,
-    #f0d7ff, #ffbcf2, #ff6c4c, #ffa946, #7232a6, #f0d7ff);
+    #f0d7ff, #ffbcf2, #ff6c4c, #ffa946, #7232a6, #d2ace9, #f0d7ff);
   opacity: 0;
-  transition: opacity 280ms ease-in-out;
+  transition: opacity 240ms ease-in-out;
 }
-
 .inner {
-  position: absolute;
-  inset: 1px;
-  border-radius: 15px;
+  position: absolute; inset: 1px;
+  border-radius: 999px;
   background: var(--sand-100);
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  display: flex; align-items: center; justify-content: center;
 }
 
 /* --- state visibility --- */
 .bars, .rest, .lottie { display: none; }
-
-.pill.ready .rest,
-.pill.error .rest,
-.pill.paused .rest { display: block; }
+.pill.ready .rest, .pill.error .rest, .pill.paused .rest { display: block; }
 .pill.recording .bars { display: flex; }
 .pill.processing .lottie { display: block; }
-.pill.paused { opacity: 0.5; }
-.pill.paused .rest { background: var(--sand-700); width: 16px; }
 
-.pill.recording { min-width: 150px; }
 .pill.recording .ring { opacity: 1; animation: ring-spin 3s linear infinite; }
-.pill.processing { min-width: 84px; }
+.pill.recording .inner, .pill.processing .inner { animation: pop 260ms var(--spring); }
 
-/* idle / error bar */
+/* idle bar — a soft short capsule that gently breathes so it feels alive */
 .rest {
-  width: 22px;
-  height: 4px;
+  width: 18px; height: 3px;
   border-radius: 2px;
   background: var(--sand-700);
-  transition: background 200ms ease, width 200ms ease;
+  animation: breathe 2.4s ease-in-out infinite;
 }
-.pill.error .rest { background: var(--destructive); width: 28px; }
+.pill.error .rest { background: var(--destructive); width: 26px; height: 4px; animation: none; }
+.pill.paused { opacity: .6; }
+.pill.paused .rest { background: var(--sand-600); width: 14px; animation: none; }
 
-/* recording waveform */
-.bars {
-  align-items: center;
-  gap: 3px;
-  height: 100%;
-}
+/* recording waveform — rounded white bars that dance */
+.bars { align-items: center; gap: 4px; height: 100%; }
 .bars i {
-  width: 3px;
-  height: 6px;
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.92);
-  transition: height 80ms linear;
+  width: 4px; height: 6px;
+  border-radius: 3px;
+  background: rgba(255,255,255,.94);
+  transition: height 90ms linear;
 }
 
 /* processing lottie mount */
-.lottie {
-  width: 22px;
-  height: 22px;
-}
+.lottie { width: 30px; height: 30px; }
 
 @keyframes ring-spin {
-  from { transform: translate(-50%, -50%) rotate(0deg); }
-  to   { transform: translate(-50%, -50%) rotate(360deg); }
+  from { transform: translate(-50%,-50%) rotate(0deg); }
+  to   { transform: translate(-50%,-50%) rotate(360deg); }
 }
+@keyframes breathe { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+@keyframes pop { from { transform: scale(.72); opacity: .3; } to { transform: scale(1); opacity: 1; } }
