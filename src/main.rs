@@ -148,6 +148,23 @@ fn worker(rx: mpsc::Receiver<Cmd>) {
                 log::info!("запись отменена (Esc)");
                 island::set_state(island::READY);
             }
+            Cmd::Switch(mode) => {
+                // A longer chord completed on top of the owning shorter one —
+                // same recording, new mode; only the indicator changes.
+                if session.is_some() {
+                    island::set_state(match mode {
+                        Mode::Toggle => island::TOGGLE,
+                        Mode::Hold => island::HOLD,
+                    });
+                    log::info!(
+                        "режим записи переключён на {}",
+                        match mode {
+                            Mode::Toggle => "свободные руки",
+                            Mode::Hold => "зажатие",
+                        }
+                    );
+                }
+            }
             Cmd::End => {
                 let Some(recording) = rec.stop() else {
                     island::set_state(island::READY);

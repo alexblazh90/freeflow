@@ -22,6 +22,11 @@ pub enum Cmd {
     Begin(Mode),
     End,
     Cancel, // Esc during recording — stop and discard, no transcription
+    // One shortcut's chord can be a prefix of another's (Ctrl+Alt hold vs
+    // Ctrl+Alt+Space toggle): the shorter one fires first, and when the extra
+    // key completes the longer chord the recording is handed over to it —
+    // Switch just updates the island/mode, the recording itself continues.
+    Switch(Mode),
 }
 
 const VK_ESCAPE: u32 = 0x1B;
@@ -198,8 +203,35 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
                         ACTIVE_REC.store(false, Ordering::SeqCst);
                         OWNER.store(-1, Ordering::SeqCst);
                         emit(Cmd::End);
+                    } else {
+                        // Another binding owns the recording. If its chord is a
+                        // strict subset of this one (Ctrl+Alt owns, Ctrl+Alt+Space
+                        // just completed), the user meant THIS shortcut — hand the
+                        // in-flight recording over instead of ignoring it.
+                        let o = OWNER.load(Ordering::SeqCst);
+                        if o >= 0 {
+                            let o = o as usize;
+                            // Each of the owner's requirements must overlap one of
+                            // ours (LeftCtrl counts as covered by a generic Ctrl).
+                            let covered = bindings[o].reqs.iter().all(|ro| {
+                                bindings[i]
+                                    .reqs
+                                    .iter()
+                                    .any(|ri| ro.iter().any(|vk| ri.contains(vk)))
+                            });
+                            if o != i
+                                && bindings[o].reqs.len() < bindings[i].reqs.len()
+                                && covered
+                            {
+                                OWNER.store(i as i32, Ordering::SeqCst);
+                                if bindings[o].toggle != bindings[i].toggle {
+                                    let mode =
+                                        if bindings[i].toggle { Mode::Toggle } else { Mode::Hold };
+                                    emit(Cmd::Switch(mode));
+                                }
+                            }
+                        }
                     }
-                    // else another binding owns the recording → ignore
                 } else if !sat && prev {
                     // falling edge: only a hold binding stops on release
                     if OWNER.load(Ordering::SeqCst) == i as i32
