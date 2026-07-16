@@ -1,13 +1,15 @@
 // Always-on-top indicator, ported 1:1 from Wispr Flow's "Flow Status
 // Indicator" (values extracted from their app bundle — see
 // assets/DESIGN-NOTES.md). Bottom-dock geometry:
-//   resting   40×8   translucent bar, always on screen
-//   recording 73×30  black capsule + 10-bar live waveform (toggle: 103×30)
-//   processing 98×30 capsule + pulsing dots
-//   error     91×30  capsule with red border (~2s, then resting)
-// States morph into each other (size/radius/colors ease like Wispr's 0.1s
-// curve). Drawn by island_render (layered window, per-pixel alpha).
-// Draggable; the position is remembered between launches.
+//   resting    40×8   translucent bar, always on screen
+//   ready       50×30  black capsule + mic icon (shown while hovered; click = start)
+//   recording   73×30  black capsule + 10-bar live waveform (hold)
+//   toggle     103×30  capsule + ✕ / waveform / stop buttons (toggle recording)
+//   processing  98×30  capsule + shimmering "Распознаю" label
+//   error       91×30  capsule, red 1.5px border, "Ошибка" (~2s → resting)
+// States morph into each other on Wispr's 0.1s curve; content fades in 200ms.
+// Rendered by island_render into a layered window (per-pixel alpha: transparent
+// margins are click-through). Draggable; position remembered between launches.
 use core::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, Ordering};
 
@@ -15,17 +17,23 @@ use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, GetCursorPos, GetWindowRect, LoadCursorW, RegisterClassW,
-    SetTimer, SetWindowPos, ShowWindow, SystemParametersInfoW, HWND_TOPMOST, IDC_SIZEALL,
+    SetTimer, SetWindowPos, ShowWindow, SystemParametersInfoW, HWND_TOPMOST, IDC_ARROW,
     SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOSIZE, SW_SHOWNOACTIVATE,
     SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_DPICHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP,
     WM_MOUSEMOVE, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
     WS_EX_TOPMOST, WS_POPUP,
 };
 
-use crate::island_render::{render, Scene};
+// WM_MOUSELEAVE lives in UI::Controls (needs an extra crate feature); the value
+// is stable, so define it locally to avoid pulling that feature in.
+const WM_MOUSELEAVE: u32 = 0x02A3;
+
+use crate::island_render::{register_font, render, Button, Icon, Label, Scene};
 
 pub const READY: u8 = 0;
 pub const HOLD: u8 = 1;
@@ -37,18 +45,21 @@ pub const PAUSED: u8 = 5;
 static STATE: AtomicU8 = AtomicU8::new(READY);
 static TICK: AtomicU32 = AtomicU32::new(0);
 static ERROR_AT: AtomicU32 = AtomicU32::new(0);
+static HOVER: AtomicBool = AtomicBool::new(false);
 
-// Drag state.
+// Mouse gesture state: distinguish a click (start/stop/cancel) from a drag.
+static MOUSE_DOWN: AtomicBool = AtomicBool::new(false);
 static DRAGGING: AtomicBool = AtomicBool::new(false);
+static DOWN_X: AtomicI32 = AtomicI32::new(0);
+static DOWN_Y: AtomicI32 = AtomicI32::new(0);
 static DRAG_DX: AtomicI32 = AtomicI32::new(0);
 static DRAG_DY: AtomicI32 = AtomicI32::new(0);
 
-// Window frame (logical px): fits the widest pill (103) + margin; the bar is
-// drawn centered inside and the transparent margin is click-through.
 const FRAME_W: i32 = 120;
 const FRAME_H: i32 = 44;
-const TIMER_MS: u32 = 16; // ~60fps so the 0.1s morph and waveform run smooth
-const ERROR_TICKS: u32 = 2000 / TIMER_MS; // error resets to resting after ~2s
+const TIMER_MS: u32 = 16;
+const ERROR_TICKS: u32 = 2000 / TIMER_MS;
+const DRAG_SLOP: i32 = 4; // px of movement before a press becomes a drag
 
 pub fn set_state(s: u8) {
     if s == ERROR {
@@ -57,69 +68,74 @@ pub fn set_state(s: u8) {
     STATE.store(s, Ordering::Relaxed);
 }
 
-/// State to display: pause overrides everything while it's on.
+/// Effective display state: pause wins; a hover over the idle bar shows READY.
 fn display_state() -> u8 {
     if crate::hotkey::is_paused() {
-        PAUSED
-    } else {
-        STATE.load(Ordering::Relaxed)
+        return PAUSED;
     }
+    STATE.load(Ordering::Relaxed)
 }
 
-// ── Wispr bottom-dock targets per state (logical px + colors) ──────────────
+fn is_ready_hover() -> bool {
+    display_state() == READY && HOVER.load(Ordering::Relaxed)
+}
+
+// ── per-state target geometry (logical px) + colors ─────────────────────────
 struct Target {
     w: f32,
     h: f32,
     r: f32,
     bg: [f32; 4],
     border: [f32; 4],
+    border_w: f32,
 }
 
-const PILL_BG: [f32; 4] = [0.0, 0.0, 0.0, 1.0]; // shade-black
+const PILL_BG: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 const PILL_BORDER: [f32; 4] = [0.702, 0.698, 0.678, 0.55]; // neutral-700 @ 55%
-const ERROR_BORDER: [f32; 4] = [0.973, 0.443, 0.443, 0.85]; // destructive-400
+const ERROR_BORDER: [f32; 4] = [0.973, 0.443, 0.443, 0.9]; // destructive-400
+const BAR: f32 = 40.0;
 
-fn target(state: u8) -> Target {
+fn target(state: u8, ready_hover: bool) -> Target {
+    let pill = |w: f32| Target { w, h: 30.0, r: 15.0, bg: PILL_BG, border: PILL_BORDER, border_w: 1.0 };
     match state {
-        HOLD => Target { w: 73.0, h: 30.0, r: 15.0, bg: PILL_BG, border: PILL_BORDER },
-        TOGGLE => Target { w: 103.0, h: 30.0, r: 15.0, bg: PILL_BG, border: PILL_BORDER },
-        PROCESSING => Target { w: 98.0, h: 30.0, r: 15.0, bg: PILL_BG, border: PILL_BORDER },
-        ERROR => Target { w: 91.0, h: 30.0, r: 15.0, bg: PILL_BG, border: ERROR_BORDER },
-        PAUSED => Target {
-            w: 40.0,
-            h: 8.0,
-            r: 6.0,
-            bg: [0.0, 0.0, 0.0, 0.35],
-            border: [1.0, 1.0, 1.0, 0.35],
-        },
-        _ => Target {
-            w: 40.0,
-            h: 8.0,
-            r: 6.0,
-            bg: [0.0, 0.0, 0.0, 0.5],
-            border: [1.0, 1.0, 1.0, 0.5],
-        },
+        _ if ready_hover => pill(50.0),
+        HOLD => pill(73.0),
+        TOGGLE => pill(103.0),
+        PROCESSING => pill(98.0),
+        ERROR => Target { w: 91.0, border: ERROR_BORDER, border_w: 1.5, ..pill(91.0) },
+        PAUSED => Target { w: BAR, h: 8.0, r: 6.0, bg: [0.0, 0.0, 0.0, 0.35], border: [1.0, 1.0, 1.0, 0.35], border_w: 1.0 },
+        _ => Target { w: BAR, h: 8.0, r: 6.0, bg: [0.0, 0.0, 0.0, 0.5], border: [1.0, 1.0, 1.0, 0.5], border_w: 1.0 },
     }
 }
 
-// ── Animation state (UI thread only) ───────────────────────────────────────
+// ── cached shimmer-label bitmaps (rasterized once per text+dpi) ─────────────
+struct CachedLabel {
+    w: i32,
+    h: i32,
+    mask: std::rc::Rc<Vec<f32>>,
+}
+
+// ── animation state (UI thread only) ────────────────────────────────────────
 struct Anim {
     w: f32,
     h: f32,
     r: f32,
     bg: [f32; 4],
     border: [f32; 4],
-    level: f32,   // smoothed mic level
-    wave: f32,    // 0..1 waveform fade-in
-    t: f32,       // seconds, drives keyframe animations
+    border_w: f32,
+    level: f32,
+    content: f32, // 0..1 fade of the inner content
+    t: f32,
+    prev_disp: u8, // last display state, to reset content fade on change
+    labels: std::collections::HashMap<(String, i32), CachedLabel>,
 }
 
 thread_local! {
     static ANIM: std::cell::RefCell<Anim> = std::cell::RefCell::new(Anim {
-        w: 40.0, h: 8.0, r: 6.0,
-        bg: [0.0, 0.0, 0.0, 0.5],
-        border: [1.0, 1.0, 1.0, 0.5],
-        level: 0.0, wave: 0.0, t: 0.0,
+        w: BAR, h: 8.0, r: 6.0,
+        bg: [0.0, 0.0, 0.0, 0.5], border: [1.0, 1.0, 1.0, 0.5], border_w: 1.0,
+        level: 0.0, content: 0.0, t: 0.0, prev_disp: 255,
+        labels: std::collections::HashMap::new(),
     });
 }
 
@@ -128,8 +144,6 @@ fn approach(v: &mut f32, target: f32, k: f32) {
     *v += (target - *v) * k;
 }
 
-/// Wispr's `wave` keyframes: scale 1 → 1.2 (20%) → 1.5 (40%) → 1.1 (80%)
-/// → 1.3 (90%) → 1, eased per segment, looping each second.
 fn wave_keyframe(t: f32) -> f32 {
     const K: [(f32, f32); 6] =
         [(0.0, 1.0), (0.2, 1.2), (0.4, 1.5), (0.8, 1.1), (0.9, 1.3), (1.0, 1.0)];
@@ -139,72 +153,123 @@ fn wave_keyframe(t: f32) -> f32 {
         let (t1, v1) = K[i + 1];
         if t <= t1 {
             let f = ((t - t0) / (t1 - t0)).clamp(0.0, 1.0);
-            let e = f * f * (3.0 - 2.0 * f); // ease-in-out per segment
+            let e = f * f * (3.0 - 2.0 * f);
             return v0 + (v1 - v0) * e;
         }
     }
     1.0
 }
 
-/// Processing-dot pulse: opacity .25→1→.25 over 1s, staggered per dot.
-fn dot_pulse(t: f32, stagger: f32) -> (f32, f32) {
-    let f = (t - stagger).rem_euclid(1.0);
-    let p = 1.0 - (2.0 * f - 1.0).abs(); // 0→1→0 triangle
-    let e = p * p * (3.0 - 2.0 * p);
-    (0.7 + 0.3 * e, 0.25 + 0.75 * e) // (scale, alpha)
-}
-
 fn frame(hwnd: HWND) {
     let st = display_state();
-    let tgt = target(st);
+    let ready_hover = is_ready_hover();
+    let disp_key = if ready_hover { 200 } else { st };
+    let tgt = target(st, ready_hover);
     let scale = unsafe { (GetDpiForWindow(hwnd) as f32 / 96.0).max(1.0) };
 
     ANIM.with(|a| {
         let a = &mut *a.borrow_mut();
         a.t += TIMER_MS as f32 / 1000.0;
-        // Wispr's morph is `all 0.1s`; exponential approach reaching ~95% in
-        // ~100ms at 60fps gives the same feel.
+        if a.prev_disp != disp_key {
+            a.content = 0.0; // fade inner content back in on state change
+            a.prev_disp = disp_key;
+        }
         let k = 0.45;
         approach(&mut a.w, tgt.w, k);
         approach(&mut a.h, tgt.h, k);
         approach(&mut a.r, tgt.r, k);
+        approach(&mut a.border_w, tgt.border_w, k);
         for i in 0..4 {
             approach(&mut a.bg[i], tgt.bg[i], k);
             approach(&mut a.border[i], tgt.border[i], k);
         }
+        // content fade ~200ms (0.08/frame ≈ full in ~200ms at 60fps)
+        approach(&mut a.content, 1.0, 0.12);
+
         let recording = st == HOLD || st == TOGGLE;
-        approach(&mut a.wave, if recording { 1.0 } else { 0.0 }, k);
         let lvl = if recording { crate::audio::current_level() } else { 0.0 };
-        // fast attack / slower release so the wave jumps with speech and
-        // settles gently in pauses
         let lk = if lvl > a.level { 0.55 } else { 0.22 };
         approach(&mut a.level, lvl, lk);
 
-        // waveform: Wispr's 10 bars — 2px wide, 2px gap, base 2px, scaleY =
-        // audio-scale × center-bulge × keyframe; stagger 0.1s (2nd half wraps).
+        let cx = FRAME_W as f32 / 2.0 * scale;
+        let cy = FRAME_H as f32 / 2.0 * scale;
+
+        // ── waveform ──
         let mut bars = [0.0f32; 10];
-        if a.wave > 0.02 {
-            // Normalise speech peaks (~0.1..0.8) to 0..1, then a soft power
-            // curve so quiet speech still visibly moves the bars; ×8 lets a
-            // loud center bar reach the pill's full inner height.
-            let v = (a.level * 3.0).min(1.0);
-            let audio = 1.0 + v.powf(0.6) * 8.0;
+        let bars_cx = cx;
+        let mut buttons = Vec::new();
+        if recording {
+            // toggle mode makes room for ✕ (left) and stop (right); the wave
+            // sits centered between them.
+            if st == TOGGLE {
+                let cancel_cx = cx + (-BAR - 11.5) * scale; // ≈ -36.5 logical from center
+                let stop_cx = cx + (42.0) * scale;
+                buttons.push(Button {
+                    cx: cancel_cx,
+                    cy,
+                    r: 9.0 * scale,
+                    bg: [0.302, 0.290, 0.259, a.content], // sand-950 #4d4a42
+                    icon: Icon::Cross,
+                    icon_color: [0.988, 0.988, 0.984, a.content],
+                });
+                buttons.push(Button {
+                    cx: stop_cx,
+                    cy,
+                    r: 9.5 * scale,
+                    bg: [0.302, 0.290, 0.259, a.content],
+                    icon: Icon::Stop,
+                    icon_color: [1.0, 1.0, 1.0, a.content],
+                });
+            }
+            let audio = {
+                let v = (a.level * 3.0).min(1.0);
+                1.0 + v.powf(0.6) * 8.0
+            };
             for (c, b) in bars.iter_mut().enumerate() {
                 let m = (4.5 - c as f32).abs();
                 let hs = (1.0 - m * m / 48.0).max(0.0);
                 let delay = if c < 5 { 0.1 * c as f32 } else { 0.1 * (c as f32 - 10.0) };
                 let kf = wave_keyframe(a.t - delay);
-                let h = 2.0 * audio * hs * kf * a.wave;
-                *b = (h * scale).min((a.h - 8.0).max(0.0) * scale);
+                let hgt = 2.0 * audio * hs * kf * a.content;
+                *b = (hgt * scale).min((a.h - 8.0).max(0.0) * scale);
             }
         }
+        // bar fill: dim when quiet, bright white on voice
+        let voice = (a.level * 4.0).min(1.0);
+        let bar_alpha = (0.4 + 0.6 * voice) * a.content;
 
-        let mut dots = [(0.0f32, 0.0f32); 3];
-        if st == PROCESSING {
-            for (i, d) in dots.iter_mut().enumerate() {
-                *d = dot_pulse(a.t, i as f32 * 0.15);
-            }
+        // ── mic icon (ready) ──
+        let mic = if ready_hover { Some((cx, cy, scale)) } else { None };
+
+        // ── shimmer label (processing / error) ──
+        let label = match st {
+            PROCESSING => Some(("Распознаю", [0.435, 0.435, 0.463f32], [1.0, 1.0, 1.0f32])),
+            ERROR => Some(("Ошибка", [0.973, 0.443, 0.443f32], [0.973, 0.443, 0.443f32])),
+            _ => None,
         }
+        .map(|(text, base, bright)| {
+            let px_h = (13.0 * scale) as i32;
+            let key = (text.to_string(), px_h);
+            let cl = a.labels.entry(key).or_insert_with(|| {
+                // Segoe UI: Figtree ships no Cyrillic (renders as tofu); for a
+                // tiny status word the system UI font is imperceptibly different.
+                let (w, h, mask) = crate::island_render::rasterize_text(text, px_h, "Segoe UI");
+                CachedLabel { w, h, mask: std::rc::Rc::new(mask) }
+            });
+            // processing shimmer sweeps left→right over ~1.6s; error is static.
+            let shimmer = if st == PROCESSING { (a.t / 1.6).rem_euclid(1.0) * 1.4 - 0.2 } else { -1.0 };
+            Label {
+                w: cl.w,
+                h: cl.h,
+                mask: cl.mask.clone(),
+                cx,
+                cy,
+                alpha: a.content,
+                shimmer,
+                base,
+                bright,
+            }
+        });
 
         let scene = Scene {
             buf_w: (FRAME_W as f32 * scale) as i32,
@@ -214,15 +279,15 @@ fn frame(hwnd: HWND) {
             r: a.r * scale,
             bg: a.bg,
             border: a.border,
-            border_w: scale.max(1.0),
+            border_w: a.border_w * scale,
             bars,
+            bars_cx,
             bar_w: 2.0 * scale,
             bar_gap: 2.0 * scale,
-            bar_color: [1.0, 1.0, 1.0, 0.85 * a.wave],
-            dots,
-            dot_r: 2.5 * scale,
-            dot_gap: 5.0 * scale,
-            dot_color: [1.0, 1.0, 1.0, 0.9],
+            bar_color: [1.0, 1.0, 1.0, bar_alpha],
+            mic,
+            buttons,
+            label,
         };
         render(hwnd, &scene);
     });
@@ -232,7 +297,6 @@ fn pos_file() -> std::path::PathBuf {
     crate::config::config_dir().join("island.pos")
 }
 
-/// Saved "x y", clamped to the work area; None → default bottom-center.
 fn load_pos(wa: &RECT, w: i32, h: i32) -> Option<(i32, i32)> {
     let text = std::fs::read_to_string(pos_file()).ok()?;
     let mut it = text.split_whitespace();
@@ -246,6 +310,7 @@ fn save_pos(x: i32, y: i32) {
 }
 
 pub fn create() {
+    register_font(&crate::config::assets_dir().join("fonts").join("Figtree-VariableFont_wght.ttf"));
     unsafe {
         let hinst = GetModuleHandleW(None).unwrap();
         let class = w!("FreeFlowIsland");
@@ -253,7 +318,7 @@ pub fn create() {
             lpfnWndProc: Some(wndproc),
             hInstance: hinst.into(),
             lpszClassName: class,
-            hCursor: LoadCursorW(None, IDC_SIZEALL).unwrap_or_default(),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
             ..Default::default()
         };
         RegisterClassW(&wc);
@@ -265,7 +330,6 @@ pub fn create() {
             Some(&mut wa as *mut RECT as *mut c_void),
             SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
         );
-        // Logical size is refined per-DPI by the first frame's UpdateLayeredWindow.
         let (x, y) = load_pos(&wa, FRAME_W, FRAME_H).unwrap_or_else(|| {
             (wa.left + (wa.right - wa.left) / 2 - FRAME_W / 2, wa.bottom - FRAME_H - 4)
         });
@@ -288,59 +352,104 @@ pub fn create() {
 
         let _ = SetTimer(hwnd, 1, TIMER_MS, None);
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        frame(hwnd); // first paint so the bar appears immediately
+        frame(hwnd);
     }
 }
 
-// ── drag ────────────────────────────────────────────────────────────────────
-fn drag_begin(hwnd: HWND) {
-    unsafe {
-        let mut rc = RECT::default();
-        let _ = GetWindowRect(hwnd, &mut rc);
-        let mut pt = POINT::default();
-        let _ = GetCursorPos(&mut pt);
-        DRAG_DX.store(pt.x - rc.left, Ordering::Relaxed);
-        DRAG_DY.store(pt.y - rc.top, Ordering::Relaxed);
-        DRAGGING.store(true, Ordering::Relaxed);
-    }
+// ── mouse ───────────────────────────────────────────────────────────────────
+fn client_xy(lp: LPARAM) -> (i32, i32) {
+    let x = (lp.0 & 0xFFFF) as i16 as i32;
+    let y = ((lp.0 >> 16) & 0xFFFF) as i16 as i32;
+    (x, y)
 }
-fn drag_to(hwnd: HWND) {
-    if !DRAGGING.load(Ordering::Relaxed) {
+
+/// Handle a real (non-drag) click at logical center-relative coords.
+fn handle_click(lx: f32, ly: f32) {
+    let st = display_state();
+    if is_ready_hover() {
+        crate::hotkey::island_start();
         return;
     }
-    unsafe {
-        let mut pt = POINT::default();
-        let _ = GetCursorPos(&mut pt);
-        let x = pt.x - DRAG_DX.load(Ordering::Relaxed);
-        let y = pt.y - DRAG_DY.load(Ordering::Relaxed);
-        let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+    if st == TOGGLE {
+        // ✕ at ≈ -36.5, stop at ≈ +42 (logical), r≈9-10
+        if (lx + 36.5).hypot(ly) <= 11.0 {
+            crate::hotkey::island_cancel();
+        } else if (lx - 42.0).hypot(ly) <= 11.0 {
+            crate::hotkey::island_stop();
+        }
     }
 }
-fn drag_end(hwnd: HWND) {
-    if !DRAGGING.swap(false, Ordering::Relaxed) {
-        return;
-    }
+
+fn track_leave(hwnd: HWND) {
+    let mut tme = TRACKMOUSEEVENT {
+        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+        dwFlags: TME_LEAVE,
+        hwndTrack: hwnd,
+        dwHoverTime: 0,
+    };
     unsafe {
-        let mut rc = RECT::default();
-        let _ = GetWindowRect(hwnd, &mut rc);
-        save_pos(rc.left, rc.top);
+        let _ = TrackMouseEvent(&mut tme);
     }
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
+        WM_MOUSEMOVE => {
+            if !HOVER.swap(true, Ordering::Relaxed) {
+                track_leave(hwnd);
+            }
+            if MOUSE_DOWN.load(Ordering::Relaxed) && !DRAGGING.load(Ordering::Relaxed) {
+                let (x, y) = client_xy(lp);
+                if (x - DOWN_X.load(Ordering::Relaxed)).abs() > DRAG_SLOP
+                    || (y - DOWN_Y.load(Ordering::Relaxed)).abs() > DRAG_SLOP
+                {
+                    // promote to drag: anchor offset from window origin
+                    let mut rc = RECT::default();
+                    let _ = GetWindowRect(hwnd, &mut rc);
+                    let mut pt = POINT::default();
+                    let _ = GetCursorPos(&mut pt);
+                    DRAG_DX.store(pt.x - rc.left, Ordering::Relaxed);
+                    DRAG_DY.store(pt.y - rc.top, Ordering::Relaxed);
+                    DRAGGING.store(true, Ordering::Relaxed);
+                }
+            }
+            if DRAGGING.load(Ordering::Relaxed) {
+                let mut pt = POINT::default();
+                let _ = GetCursorPos(&mut pt);
+                let x = pt.x - DRAG_DX.load(Ordering::Relaxed);
+                let y = pt.y - DRAG_DY.load(Ordering::Relaxed);
+                let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+            LRESULT(0)
+        }
+        WM_MOUSELEAVE => {
+            HOVER.store(false, Ordering::Relaxed);
+            LRESULT(0)
+        }
         WM_LBUTTONDOWN => {
-            drag_begin(hwnd);
+            let (x, y) = client_xy(lp);
+            DOWN_X.store(x, Ordering::Relaxed);
+            DOWN_Y.store(y, Ordering::Relaxed);
+            MOUSE_DOWN.store(true, Ordering::Relaxed);
+            DRAGGING.store(false, Ordering::Relaxed);
             SetCapture(hwnd);
             LRESULT(0)
         }
-        WM_MOUSEMOVE if DRAGGING.load(Ordering::Relaxed) => {
-            drag_to(hwnd);
-            LRESULT(0)
-        }
-        WM_LBUTTONUP if DRAGGING.load(Ordering::Relaxed) => {
+        WM_LBUTTONUP => {
             let _ = ReleaseCapture();
-            drag_end(hwnd);
+            MOUSE_DOWN.store(false, Ordering::Relaxed);
+            if DRAGGING.swap(false, Ordering::Relaxed) {
+                let mut rc = RECT::default();
+                let _ = GetWindowRect(hwnd, &mut rc);
+                save_pos(rc.left, rc.top);
+            } else {
+                // a click: convert client px → logical center-relative
+                let (x, y) = client_xy(lp);
+                let scale = (GetDpiForWindow(hwnd) as f32 / 96.0).max(1.0);
+                let lx = x as f32 / scale - FRAME_W as f32 / 2.0;
+                let ly = y as f32 / scale - FRAME_H as f32 / 2.0;
+                handle_click(lx, ly);
+            }
             LRESULT(0)
         }
         WM_DPICHANGED => {

@@ -52,6 +52,38 @@ pub fn is_paused() -> bool {
     PAUSED.load(Ordering::Relaxed)
 }
 
+/// Start a toggle recording from a click on the island's idle pill. Keeps the
+/// hook's own state in sync so the hotkey and the pill agree on what's running.
+pub fn island_start() {
+    if PAUSED.load(Ordering::Relaxed) || ACTIVE_REC.load(Ordering::SeqCst) {
+        return;
+    }
+    RECORDING.store(true, Ordering::SeqCst);
+    ACTIVE_REC.store(true, Ordering::SeqCst);
+    emit(Cmd::Begin(Mode::Toggle));
+}
+
+/// Stop the in-flight recording from a click on the island's stop button.
+pub fn island_stop() {
+    if !ACTIVE_REC.swap(false, Ordering::SeqCst) {
+        return;
+    }
+    RECORDING.store(false, Ordering::SeqCst);
+    // If the physical chord is still held, don't let its release re-fire.
+    SUPPRESS_UNTIL_RELEASE.store(true, Ordering::SeqCst);
+    emit(Cmd::End);
+}
+
+/// Cancel + discard the in-flight recording from a click on the island's ✕.
+pub fn island_cancel() {
+    if !ACTIVE_REC.swap(false, Ordering::SeqCst) {
+        return;
+    }
+    RECORDING.store(false, Ordering::SeqCst);
+    SUPPRESS_UNTIL_RELEASE.store(true, Ordering::SeqCst);
+    emit(Cmd::Cancel);
+}
+
 fn token_to_vks(tok: &str) -> Option<Req> {
     let t = tok.trim().to_ascii_lowercase();
     let v = match t.as_str() {
