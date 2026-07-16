@@ -1,62 +1,72 @@
-/* FreeFlow island — overlay ported from Handy (github.com/cjpais/Handy, MIT).
-   A dark rounded pill: pulsing dot at rest, 16-bar waveform while recording,
-   spinner while transcribing. Rust resizes the window per state; the pill fills
-   it and pops in on each state change. */
+/* FreeFlow island — ported 1:1 from Handy's RecordingOverlay
+   (github.com/cjpais/Handy, MIT). Exact dark-mode tokens, geometry, and
+   waveform. The window is hidden at rest (Rust), so there is no idle pill —
+   the card only appears while recording / transcribing, like Handy. */
 :root {
-  --surface: #1c1c1e;
-  --border: rgba(255, 255, 255, 0.09);
-  --accent: #ff5b5b;      /* recording dot */
-  --amber: #f5b73c;       /* processing */
-  --bar: rgba(255, 255, 255, 0.92);
-  --muted: #8a8a8f;
-  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --s-surface: #2c2b29;                       /* --dark-color-background */
+  --s-accent: #f28cbb;                         /* --dark-color-logo-primary */
+  --s-accent-soft: rgba(242, 140, 187, 0.20);
+  --s-text: #fbfbfb;
+  --s-muted: #a3a09a;
+  --s-faint: #6f6c66;
+  --s-border: rgba(251, 251, 251, 0.12);
+  --s-hair: rgba(251, 251, 251, 0.08);
+
+  --ov-rest-w: 172px;
+  --ov-work-w: 216px;
+  --ov-base-h: 40px;
 }
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
 html, body {
   width: 100%; height: 100%;
   background: transparent; overflow: hidden;
-  font-family: Figtree, "Segoe UI", sans-serif;
+  font-family: -apple-system, "Segoe UI", Figtree, Roboto, sans-serif;
   cursor: default; -webkit-user-select: none; user-select: none;
 }
 body { display: flex; align-items: center; justify-content: center; }
 
 .scard {
   width: 100%; height: 100%;
-  border-radius: 999px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  box-shadow: 0 8px 22px -6px rgba(0, 0, 0, .6), 0 2px 6px -2px rgba(0, 0, 0, .45);
+  border-radius: 24px;
   overflow: hidden;
-  animation: pop 300ms var(--ease);
+  display: flex; flex-direction: column;
+  background: var(--s-surface);
+  border: 1px solid var(--s-border);
+  box-shadow: 0 8px 22px -6px rgba(0, 0, 0, .55), 0 2px 6px -2px rgba(0, 0, 0, .4);
+  animation: scard-pop 460ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-@keyframes pop { from { transform: scale(.86); opacity: .4; } to { transform: none; opacity: 1; } }
+@keyframes scard-pop { from { opacity: 0; transform: scale(0.92); } to { opacity: 1; transform: none; } }
 
 .sbase {
-  height: 100%;
-  display: flex; align-items: center; justify-content: center;
-  gap: 9px; padding: 0 14px;
+  height: var(--ov-base-h);
+  padding: 0 10px;
+  display: grid;
+  grid-template-columns: minmax(22px, 1fr) auto minmax(22px, 1fr);
+  align-items: center;
 }
+.sbase-l { display: flex; padding-left: 5px; align-items: center; justify-self: start; }
+.scenter { display: flex; align-items: center; justify-content: center; }
+.sbase-r { display: flex; align-items: center; gap: 10px; justify-self: end; }
 
-/* pulsing status dot */
+/* pulsing dot */
 .sdot {
   width: 7px; height: 7px; border-radius: 50%;
-  background: var(--muted); flex: none;
+  background: var(--s-accent);
+  animation: sdot-pulse 1.9s infinite;
 }
-.scard.recording .sdot { background: var(--accent); animation: pulse 1.9s infinite; }
-.scard.error .sdot { background: var(--accent); }
-.scard.working .sdot { display: none; }
-@keyframes pulse {
-  0% { box-shadow: 0 0 0 0 rgba(255, 91, 91, .5); }
-  70% { box-shadow: 0 0 0 7px rgba(255, 91, 91, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(255, 91, 91, 0); }
+@keyframes sdot-pulse {
+  0% { box-shadow: 0 0 0 0 var(--s-accent-soft); }
+  70% { box-shadow: 0 0 0 7px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
 }
 
-/* waveform — 16 bars */
-.swave { display: none; align-items: center; gap: 3px; height: 20px; }
+/* waveform — 9 bars */
+.swave { display: none; align-items: center; gap: 3px; height: 18px; flex: none; }
 .swave i {
-  width: 4px; min-height: 3px; height: 3px; border-radius: 2px;
-  background: var(--bar); transition: height 80ms linear;
+  width: 4px; min-height: 3px; max-height: 18px; height: 3px;
+  border-radius: 2px; background: var(--s-accent);
+  transition: height 80ms linear;
 }
 .scard.recording .swave { display: flex; }
 
@@ -64,20 +74,15 @@ body { display: flex; align-items: center; justify-content: center; }
 .swork { display: none; align-items: center; gap: 8px; }
 .scard.working .swork { display: flex; }
 .sspinner {
-  width: 14px; height: 14px; border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, .16); border-top-color: var(--amber);
-  animation: spin .7s linear infinite; flex: none;
+  width: 13px; height: 13px; border-radius: 50%;
+  border: 2px solid var(--s-hair); border-top-color: var(--s-accent);
+  animation: sspin 0.7s linear infinite; flex: none;
 }
-@keyframes spin { to { transform: rotate(1turn); } }
-.swork-label { font-size: 13px; color: var(--muted); white-space: nowrap; }
+@keyframes sspin { to { transform: rotate(1turn); } }
+.swork-label { font-size: 12px; color: var(--s-muted); white-space: nowrap; padding: 0 4px; }
 
-/* short text label (error / paused) */
-.slabel { display: none; font-size: 13px; white-space: nowrap; }
-.scard.error .slabel { display: block; color: var(--accent); }
-.scard.paused .slabel { display: block; color: var(--muted); }
-.scard.error .slabel::after { content: "Ошибка"; }
-.scard.paused .slabel::after { content: "Пауза"; }
-.scard.paused { opacity: .7; }
-
-/* idle: just the dot (small) */
-.scard.idle .sbase { padding: 0; }
+/* short label (error / paused) */
+.slabel { display: none; font-size: 12px; white-space: nowrap; color: var(--s-muted); }
+.scard.error .slabel, .scard.paused .slabel { display: block; }
+.scard.error .sdot, .scard.paused .sdot { animation: none; }
+.scard.paused { opacity: .8; }

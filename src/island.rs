@@ -23,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, GetClientRect, GetCursorPos, GetWindowRect, LoadCursorW,
     RegisterClassW, SetTimer, SetWindowPos, ShowWindow, SystemParametersInfoW, CS_HREDRAW,
     CS_VREDRAW, HWND_TOPMOST, IDC_SIZEALL, SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOSIZE,
-    SW_SHOWNOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_DPICHANGED, WM_LBUTTONDOWN,
+    SW_HIDE, SW_SHOWNOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_DPICHANGED, WM_LBUTTONDOWN,
     WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SIZE, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
@@ -63,22 +63,18 @@ const H: i32 = 30;
 // Web pill logical sizes (CSS px; WebView2 scales to DPI). The window hugs the
 // pill so transparent margins never eat clicks. Idle is small; recording grows
 // to a full ~46px-tall pill like Wispr's.
+// Handy geometry: 40px-tall card, width per state. Idle is hidden (see timer).
 fn logical_w(state: u8) -> i32 {
     match state {
-        HOLD | TOGGLE => 190,
-        PROCESSING => 214,
-        ERROR => 128,
-        PAUSED => 118,
-        _ => 54, // ready — just the dot
+        HOLD | TOGGLE => 172,
+        PROCESSING => 216,
+        ERROR => 150,
+        PAUSED => 140,
+        _ => 172,
     }
 }
-fn logical_h(state: u8) -> i32 {
-    match state {
-        HOLD | TOGGLE | PROCESSING => 40,
-        ERROR => 38,
-        PAUSED => 34,
-        _ => 30, // ready
-    }
+fn logical_h(_state: u8) -> i32 {
+    40
 }
 
 /// State to display: pause overrides everything while it's on.
@@ -151,9 +147,10 @@ pub fn create() {
         )
         .unwrap_or_default();
 
-        if want_web && island_web::init(hwnd) {
+        let web = want_web && island_web::init(hwnd);
+        if web {
             WEB_MODE.store(true, Ordering::Relaxed);
-            size_web(hwnd, READY); // apply DPI-correct size + rounded region
+            size_web(hwnd, READY);
         } else {
             // GDI fallback: fixed rounded pill.
             let rgn = CreateRoundRectRgn(0, 0, W + 1, H + 1, H, H);
@@ -161,7 +158,11 @@ pub fn create() {
         }
 
         let _ = SetTimer(hwnd, 1, 45, None);
-        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        // Web pill starts hidden (idle) and the timer shows it on activity; the
+        // GDI fallback pill is always visible.
+        if !web {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
     }
 }
 
@@ -253,8 +254,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             let st = display_state();
             if WEB_MODE.load(Ordering::Relaxed) {
                 if LAST_SIZED.swap(st, Ordering::Relaxed) != st {
-                    size_web(hwnd, st);
-                    island_web::push(st, crate::audio::current_level());
+                    // At rest the pill is hidden entirely (like Handy/Wispr); it
+                    // only appears while recording / transcribing / error / paused.
+                    if st == READY {
+                        let _ = ShowWindow(hwnd, SW_HIDE);
+                    } else {
+                        size_web(hwnd, st);
+                        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                        island_web::push(st, crate::audio::current_level());
+                    }
                 } else if st == HOLD || st == TOGGLE {
                     island_web::push(st, crate::audio::current_level());
                 }

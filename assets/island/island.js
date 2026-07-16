@@ -1,44 +1,44 @@
-// FreeFlow island renderer (overlay ported from Handy, MIT). Rust pushes state
-// via ExecuteScript calling ff.set(state, level) ~22x/sec. Drag is reported back
-// to Rust over the WebView2 message channel.
+// FreeFlow island renderer — ported 1:1 from Handy (github.com/cjpais/Handy, MIT).
+// Rust pushes state via ExecuteScript calling ff.set(state, level) ~22x/sec and
+// hides the window at rest, so there is no idle pill. Drag is forwarded to Rust.
 
 const READY = 0, HOLD = 1, TOGGLE = 2, PROCESSING = 3, ERROR = 4, PAUSED = 5;
-const CLASS = { [READY]: 'idle', [HOLD]: 'recording', [TOGGLE]: 'recording',
-                [PROCESSING]: 'working', [ERROR]: 'error', [PAUSED]: 'paused' };
+const CLASS = { [HOLD]: 'recording', [TOGGLE]: 'recording', [PROCESSING]: 'working',
+                [ERROR]: 'error', [PAUSED]: 'paused', [READY]: 'recording' };
+const LABEL = { [ERROR]: 'Ошибка', [PAUSED]: 'Пауза' };
 
 const pill = document.getElementById('pill');
+const label = document.getElementById('label');
 const bars = Array.from(document.querySelectorAll('#wave i'));
-
-// Bell-shaped envelope so the centre bars reach higher than the edges — the
-// classic Handy/Wispr waveform silhouette.
-const N = bars.length;
-const ENV = bars.map((_, i) => {
-  const t = (i - (N - 1) / 2) / ((N - 1) / 2); // -1..1
-  return 0.35 + 0.65 * Math.cos(t * 1.35);      // ~0.35 edges → 1.0 centre
-});
+const N = bars.length;                        // 9, like Handy (WAVE_BARS)
 const smooth = new Array(N).fill(0);
 
-let state = READY;
+let state = HOLD;
 let level = 0;
 let frame = 0;
 
 window.ff = {
   set(s, lvl) {
     level = lvl || 0;
-    if (s !== state) { state = s; pill.className = 'scard ' + (CLASS[s] || 'idle'); }
+    if (s !== state) {
+      state = s;
+      pill.className = 'scard compact ' + (CLASS[s] || 'recording');
+      label.textContent = LABEL[s] || '';
+    }
   },
 };
 
 function tick() {
   if (state === HOLD || state === TOGGLE) {
     frame++;
-    const amp = Math.min(1, level * 3.0);
     for (let i = 0; i < N; i++) {
-      // per-bar wobble keeps the wave alive even in near-silence
-      const wob = 0.6 + 0.4 * Math.sin(frame * 0.22 + i * 0.7);
-      const target = Math.max(0.05, amp * ENV[i] * wob);
-      smooth[i] += (target - smooth[i]) * 0.4;           // exponential smoothing
-      bars[i].style.height = (3 + smooth[i] * 16).toFixed(1) + 'px';
+      // Spread the single mic level into a lively per-bar value, then apply
+      // Handy's exact bar-height curve: max(3, min(18, 3 + v^0.7 * 15)).
+      const wob = 0.55 + 0.45 * Math.sin(frame * 0.25 + i * 0.8);
+      const v = Math.min(1, Math.max(0, level * 2.6 * wob));
+      smooth[i] = smooth[i] * 0.7 + v * 0.3;              // Handy's 70/30 smoothing
+      const h = Math.max(3, Math.min(18, 3 + Math.pow(smooth[i], 0.7) * 15));
+      bars[i].style.height = h.toFixed(1) + 'px';
     }
   }
   requestAnimationFrame(tick);
