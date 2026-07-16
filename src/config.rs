@@ -31,6 +31,9 @@ pub struct Config {
     pub app_rules: Vec<AppRule>,
     #[serde(default = "d_true")]
     pub sounds: bool,
+    /// Pause other apps' media (music, video) while recording; resume after.
+    #[serde(default = "d_true")]
+    pub pause_media: bool,
     /// Sound pack folder name under assets/sounds; "default" = the root pack.
     #[serde(default = "d_sound_pack")]
     pub sound_pack: String,
@@ -180,6 +183,7 @@ impl Default for Config {
             snippets: Vec::new(),
             app_rules: Vec::new(),
             sounds: true,
+            pause_media: true,
             sound_pack: d_sound_pack(),
             island_renderer: d_island_renderer(),
             show_island: true,

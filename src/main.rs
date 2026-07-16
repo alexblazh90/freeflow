@@ -11,6 +11,7 @@ mod insert;
 mod island;
 mod island_render;
 mod llm;
+mod media;
 mod panel;
 mod snippets;
 mod sound;
@@ -131,6 +132,9 @@ fn worker(rx: mpsc::Receiver<Cmd>) {
                             Mode::Hold => island::HOLD,
                         });
                         log::info!("запись началась{}", app.as_deref().map(|a| format!(" ({a})")).unwrap_or_default());
+                        if cfg.pause_media {
+                            media::pause();
+                        }
                         sound::start(&cfg);
                         session = Some(Session { cfg, app });
                     }
@@ -144,6 +148,7 @@ fn worker(rx: mpsc::Receiver<Cmd>) {
             }
             Cmd::Cancel => {
                 let _ = rec.stop(); // discard, no transcription
+                media::resume();
                 session = None;
                 log::info!("запись отменена (Esc)");
                 island::set_state(island::READY);
@@ -166,7 +171,9 @@ fn worker(rx: mpsc::Receiver<Cmd>) {
                 }
             }
             Cmd::End => {
-                let Some(recording) = rec.stop() else {
+                let stopped = rec.stop();
+                media::resume(); // music back on while we transcribe
+                let Some(recording) = stopped else {
                     island::set_state(island::READY);
                     session = None;
                     continue;
