@@ -229,6 +229,26 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
                                         if bindings[i].toggle { Mode::Toggle } else { Mode::Hold };
                                     emit(Cmd::Switch(mode));
                                 }
+                            } else if o != i
+                                && bindings[i].reqs.len() < bindings[o].reqs.len()
+                            {
+                                // Reverse case: this chord is a strict prefix of the
+                                // owner's (Ctrl+Alt pressed while Ctrl+Alt+Space owns
+                                // a toggle recording) → stop and transcribe. Suppress
+                                // so completing the longer chord while keys are still
+                                // held doesn't immediately start a new recording.
+                                let sub = bindings[i].reqs.iter().all(|ri| {
+                                    bindings[o]
+                                        .reqs
+                                        .iter()
+                                        .any(|ro| ri.iter().any(|vk| ro.contains(vk)))
+                                });
+                                if sub {
+                                    ACTIVE_REC.store(false, Ordering::SeqCst);
+                                    OWNER.store(-1, Ordering::SeqCst);
+                                    SUPPRESS_UNTIL_RELEASE.store(true, Ordering::SeqCst);
+                                    emit(Cmd::End);
+                                }
                             }
                         }
                     }
