@@ -306,15 +306,18 @@ fn pos_file() -> std::path::PathBuf {
     crate::config::config_dir().join("island.pos")
 }
 
-/// Work area of the monitor nearest to `rc` — NOT just the primary one, so a
+/// Full bounds of the monitor nearest to `rc` — NOT just the primary one, so a
 /// position on a second monitor (including negative coords) survives clamping.
-fn work_area_near(rc: &RECT) -> RECT {
+/// Deliberately rcMonitor and not rcWork: the island is topmost and may dock
+/// over the taskbar (Wispr's pill lives at the very bottom edge) — clamping to
+/// the work area kept yanking it back up whenever the user dropped it there.
+fn monitor_bounds_near(rc: &RECT) -> RECT {
     unsafe {
         let mon = MonitorFromRect(rc, MONITOR_DEFAULTTONEAREST);
         let mut mi =
             MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
         if GetMonitorInfoW(mon, &mut mi).as_bool() {
-            return mi.rcWork;
+            return mi.rcMonitor;
         }
     }
     let mut wa = RECT::default();
@@ -335,7 +338,7 @@ fn load_pos(w: i32, h: i32) -> Option<(i32, i32)> {
     let x: i32 = it.next()?.parse().ok()?;
     let y: i32 = it.next()?.parse().ok()?;
     let rc = RECT { left: x, top: y, right: x + w, bottom: y + h };
-    let wa = work_area_near(&rc);
+    let wa = monitor_bounds_near(&rc);
     Some((
         x.clamp(wa.left, (wa.right - w).max(wa.left)),
         y.clamp(wa.top, (wa.bottom - h).max(wa.top)),
@@ -358,7 +361,7 @@ fn reassert_topmost(hwnd: HWND) {
         let _ = GetWindowRect(hwnd, &mut rc);
         // Clamp within the monitor the island is actually on (multi-monitor:
         // clamping to the primary work area would yank it off a second screen).
-        let wa = work_area_near(&rc);
+        let wa = monitor_bounds_near(&rc);
         let w = rc.right - rc.left;
         let h = rc.bottom - rc.top;
         let x = rc.left.clamp(wa.left, (wa.right - w).max(wa.left));
