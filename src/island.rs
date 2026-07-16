@@ -65,18 +65,19 @@ const H: i32 = 30;
 // to a full ~46px-tall pill like Wispr's.
 fn logical_w(state: u8) -> i32 {
     match state {
-        HOLD | TOGGLE => 176,
-        PROCESSING => 104,
-        ERROR => 96,
-        PAUSED => 60,
-        _ => 50, // ready
+        HOLD | TOGGLE => 190,
+        PROCESSING => 214,
+        ERROR => 128,
+        PAUSED => 118,
+        _ => 54, // ready — just the dot
     }
 }
 fn logical_h(state: u8) -> i32 {
     match state {
-        HOLD | TOGGLE | PROCESSING => 46,
-        ERROR => 32,
-        _ => 22, // ready / paused
+        HOLD | TOGGLE | PROCESSING => 40,
+        ERROR => 38,
+        PAUSED => 34,
+        _ => 30, // ready
     }
 }
 

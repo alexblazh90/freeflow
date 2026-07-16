@@ -1,65 +1,49 @@
-// FreeFlow island renderer. Rust pushes state via ExecuteScript calling
-// ff.set(state, level) ~22x/sec. Drag is reported back to Rust over the
-// WebView2 message channel; Rust repositions the window using the real cursor.
+// FreeFlow island renderer (overlay ported from Handy, MIT). Rust pushes state
+// via ExecuteScript calling ff.set(state, level) ~22x/sec. Drag is reported back
+// to Rust over the WebView2 message channel.
 
 const READY = 0, HOLD = 1, TOGGLE = 2, PROCESSING = 3, ERROR = 4, PAUSED = 5;
+const CLASS = { [READY]: 'idle', [HOLD]: 'recording', [TOGGLE]: 'recording',
+                [PROCESSING]: 'working', [ERROR]: 'error', [PAUSED]: 'paused' };
 
 const pill = document.getElementById('pill');
-const bars = Array.from(document.querySelectorAll('#bars i'));
-const lottieMount = document.getElementById('lottie');
+const bars = Array.from(document.querySelectorAll('#wave i'));
+
+// Bell-shaped envelope so the centre bars reach higher than the edges — the
+// classic Handy/Wispr waveform silhouette.
+const N = bars.length;
+const ENV = bars.map((_, i) => {
+  const t = (i - (N - 1) / 2) / ((N - 1) / 2); // -1..1
+  return 0.35 + 0.65 * Math.cos(t * 1.35);      // ~0.35 edges → 1.0 centre
+});
+const smooth = new Array(N).fill(0);
 
 let state = READY;
 let level = 0;
-let lottieAnim = null;
+let frame = 0;
 
-const CLASS = { [READY]: 'ready', [HOLD]: 'recording', [TOGGLE]: 'recording',
-                [PROCESSING]: 'processing', [ERROR]: 'error', [PAUSED]: 'paused' };
-
-function apply(s) {
-  pill.className = 'pill ' + (CLASS[s] || 'ready');
-  if (s === PROCESSING) startLottie(); else stopLottie();
-}
-
-// Called from Rust every timer tick.
 window.ff = {
   set(s, lvl) {
     level = lvl || 0;
-    if (s !== state) { state = s; apply(s); }
+    if (s !== state) { state = s; pill.className = 'scard ' + (CLASS[s] || 'idle'); }
   },
 };
 
-// --- recording waveform: smooth per-bar oscillation driven by mic level ---
-let frame = 0;
 function tick() {
   if (state === HOLD || state === TOGGLE) {
     frame++;
-    const amp = Math.min(1, level * 3.2);
-    for (let i = 0; i < bars.length; i++) {
-      const phase = i * 0.9 + frame * 0.28;
-      const osc = 0.5 + 0.5 * Math.sin(phase);
-      // base keeps the bars gently alive even in silence, like Wispr
-      const h = 5 + (0.16 + amp * 0.84) * 28 * osc;
-      bars[i].style.height = h.toFixed(1) + 'px';
+    const amp = Math.min(1, level * 3.0);
+    for (let i = 0; i < N; i++) {
+      // per-bar wobble keeps the wave alive even in near-silence
+      const wob = 0.6 + 0.4 * Math.sin(frame * 0.22 + i * 0.7);
+      const target = Math.max(0.05, amp * ENV[i] * wob);
+      smooth[i] += (target - smooth[i]) * 0.4;           // exponential smoothing
+      bars[i].style.height = (3 + smooth[i] * 16).toFixed(1) + 'px';
     }
   }
   requestAnimationFrame(tick);
 }
 requestAnimationFrame(tick);
-
-// --- processing: play Wispr's pulsing_circle Lottie authentically ---
-function startLottie() {
-  if (lottieAnim || typeof lottie === 'undefined') return;
-  lottieAnim = lottie.loadAnimation({
-    container: lottieMount,
-    renderer: 'svg',
-    loop: true,
-    autoplay: true,
-    path: 'https://freeflow.assets/lottie/pulsing_circle.json',
-  });
-}
-function stopLottie() {
-  if (lottieAnim) { lottieAnim.destroy(); lottieAnim = null; }
-}
 
 // --- drag: forward pointer gestures to Rust ---
 function post(msg) {

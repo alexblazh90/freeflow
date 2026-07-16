@@ -5,17 +5,21 @@
   <link rel="stylesheet" href="island.css" />
 </head>
 <body>
-  <div id="pill" class="pill ready">
-    <div class="ring"></div>
-    <div class="inner">
-      <div id="bars" class="bars">
-        <i></i><i></i><i></i><i></i><i></i>
+  <!-- Overlay pill ported from Handy (github.com/cjpais/Handy, MIT). -->
+  <div id="pill" class="scard idle">
+    <div class="sbase">
+      <span class="sdot"></span>
+      <div class="swave" id="wave">
+        <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+        <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
       </div>
-      <div id="rest" class="rest"></div>
-      <div id="lottie" class="lottie"></div>
+      <div class="swork">
+        <span class="sspinner"></span>
+        <span class="swork-label">Распознаю</span>
+      </div>
+      <span class="slabel"></span>
     </div>
   </div>
-  <script src="lottie.min.js"></script>
   <script src="island.js"></script>
 </body>
 </html>

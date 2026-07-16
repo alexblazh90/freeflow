@@ -1,92 +1,83 @@
-/* FreeFlow island — Wispr-styled pill. Colours/easing from assets/DESIGN-NOTES.md.
-   The Rust window hugs the pill and resizes per state; the pill fills the window
-   and is a full stadium (border-radius:999px) at every size. */
+/* FreeFlow island — overlay ported from Handy (github.com/cjpais/Handy, MIT).
+   A dark rounded pill: pulsing dot at rest, 16-bar waveform while recording,
+   spinner while transcribing. Rust resizes the window per state; the pill fills
+   it and pops in on each state change. */
 :root {
-  --sand-100: #1a1a1a;   /* pill background (dark) */
-  --sand-500: #333331;
-  --sand-600: #464544;   /* border */
-  --sand-700: #8a8a86;   /* idle bar */
-  --destructive: #f87171;
-  --spring: linear(0, 0.005, 0.019 1.8%, 0.079 3.9%, 0.476 13.5%, 0.663 19.1%,
-    0.738 22%, 0.8 25.1%, 0.852 28.4%, 0.894 32%, 0.928 36%, 0.953 40.5%,
-    0.972 45.6%, 0.985 51.6%, 0.997 67.3%, 1);
+  --surface: #1c1c1e;
+  --border: rgba(255, 255, 255, 0.09);
+  --accent: #ff5b5b;      /* recording dot */
+  --amber: #f5b73c;       /* processing */
+  --bar: rgba(255, 255, 255, 0.92);
+  --muted: #8a8a8f;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
-
 html, body {
   width: 100%; height: 100%;
-  background: transparent;
-  overflow: hidden;
-  font-family: Figtree, sans-serif;
-  cursor: default;
-  -webkit-user-select: none; user-select: none;
+  background: transparent; overflow: hidden;
+  font-family: Figtree, "Segoe UI", sans-serif;
+  cursor: default; -webkit-user-select: none; user-select: none;
 }
 body { display: flex; align-items: center; justify-content: center; }
 
-/* The pill fills the window; window size = state size. */
-.pill {
-  position: relative;
+.scard {
   width: 100%; height: 100%;
   border-radius: 999px;
-  background: var(--sand-100);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 8px 22px -6px rgba(0, 0, 0, .6), 0 2px 6px -2px rgba(0, 0, 0, .45);
   overflow: hidden;
-  box-shadow: 0 6px 16px -4px rgba(0,0,0,.55), 0 2px 6px -2px rgba(0,0,0,.4);
+  animation: pop 300ms var(--ease);
 }
+@keyframes pop { from { transform: scale(.86); opacity: .4; } to { transform: none; opacity: 1; } }
 
-/* Signature Wispr rainbow ring — a big conic gradient rotating behind the pill,
-   shown only as a ~1.5px rim because .inner sits on top inset by 1.5px. */
-.ring {
-  position: absolute; left: 50%; top: 50%;
-  width: 300px; height: 300px;
-  transform: translate(-50%, -50%) rotate(0deg);
-  background: conic-gradient(from 0deg,
-    #f0d7ff, #ffbcf2, #ff6c4c, #ffa946, #7232a6, #d2ace9, #f0d7ff);
-  opacity: 0;
-  transition: opacity 240ms ease-in-out;
-}
-.inner {
-  position: absolute; inset: 1px;
-  border-radius: 999px;
-  background: var(--sand-100);
+.sbase {
+  height: 100%;
   display: flex; align-items: center; justify-content: center;
+  gap: 9px; padding: 0 14px;
 }
 
-/* --- state visibility --- */
-.bars, .rest, .lottie { display: none; }
-.pill.ready .rest, .pill.error .rest, .pill.paused .rest { display: block; }
-.pill.recording .bars { display: flex; }
-.pill.processing .lottie { display: block; }
-
-.pill.recording .ring { opacity: 1; animation: ring-spin 3s linear infinite; }
-.pill.recording .inner, .pill.processing .inner { animation: pop 260ms var(--spring); }
-
-/* idle bar — a soft short capsule that gently breathes so it feels alive */
-.rest {
-  width: 18px; height: 3px;
-  border-radius: 2px;
-  background: var(--sand-700);
-  animation: breathe 2.4s ease-in-out infinite;
+/* pulsing status dot */
+.sdot {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--muted); flex: none;
 }
-.pill.error .rest { background: var(--destructive); width: 26px; height: 4px; animation: none; }
-.pill.paused { opacity: .6; }
-.pill.paused .rest { background: var(--sand-600); width: 14px; animation: none; }
-
-/* recording waveform — rounded white bars that dance */
-.bars { align-items: center; gap: 4px; height: 100%; }
-.bars i {
-  width: 4px; height: 6px;
-  border-radius: 3px;
-  background: rgba(255,255,255,.94);
-  transition: height 90ms linear;
+.scard.recording .sdot { background: var(--accent); animation: pulse 1.9s infinite; }
+.scard.error .sdot { background: var(--accent); }
+.scard.working .sdot { display: none; }
+@keyframes pulse {
+  0% { box-shadow: 0 0 0 0 rgba(255, 91, 91, .5); }
+  70% { box-shadow: 0 0 0 7px rgba(255, 91, 91, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(255, 91, 91, 0); }
 }
 
-/* processing lottie mount */
-.lottie { width: 30px; height: 30px; }
-
-@keyframes ring-spin {
-  from { transform: translate(-50%,-50%) rotate(0deg); }
-  to   { transform: translate(-50%,-50%) rotate(360deg); }
+/* waveform — 16 bars */
+.swave { display: none; align-items: center; gap: 3px; height: 20px; }
+.swave i {
+  width: 4px; min-height: 3px; height: 3px; border-radius: 2px;
+  background: var(--bar); transition: height 80ms linear;
 }
-@keyframes breathe { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
-@keyframes pop { from { transform: scale(.72); opacity: .3; } to { transform: scale(1); opacity: 1; } }
+.scard.recording .swave { display: flex; }
+
+/* processing spinner + label */
+.swork { display: none; align-items: center; gap: 8px; }
+.scard.working .swork { display: flex; }
+.sspinner {
+  width: 14px; height: 14px; border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, .16); border-top-color: var(--amber);
+  animation: spin .7s linear infinite; flex: none;
+}
+@keyframes spin { to { transform: rotate(1turn); } }
+.swork-label { font-size: 13px; color: var(--muted); white-space: nowrap; }
+
+/* short text label (error / paused) */
+.slabel { display: none; font-size: 13px; white-space: nowrap; }
+.scard.error .slabel { display: block; color: var(--accent); }
+.scard.paused .slabel { display: block; color: var(--muted); }
+.scard.error .slabel::after { content: "Ошибка"; }
+.scard.paused .slabel::after { content: "Пауза"; }
+.scard.paused { opacity: .7; }
+
+/* idle: just the dot (small) */
+.scard.idle .sbase { padding: 0; }
