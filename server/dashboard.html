@@ -7,179 +7,247 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%231a1a1a'/><circle cx='16' cy='16' r='7' fill='%23a26ec1'/></svg>">
 
 <style>
-  /* Wispr Flow design tokens (see assets/DESIGN-NOTES.md) */
-  @font-face{font-family:'Figtree';src:url('/assets/fonts/Figtree-VariableFont_wght.ttf') format('truetype-variations');font-weight:300 900;font-display:swap}
+  /* ── Wispr Flow hub design system (tokens extracted from their bundle;
+     see assets/DESIGN-NOTES.md). Light by default like their hub, dark via
+     prefers-color-scheme. Manrope is the UI font — it carries Cyrillic and is
+     one of Wispr's two faces (Figtree ships Latin-only). ── */
   @font-face{font-family:'Manrope';src:url('/assets/fonts/Manrope-VariableFont_wght.ttf') format('truetype-variations');font-weight:300 800;font-display:swap}
   :root{
-    --bg:#1a1a1a; --panel:#292928; --panel2:#333331; --line:#464544;
-    --text:#ededea; --muted:#9d9c98; --accent:#a26ec1; --accent2:#c48fdf;
-    --danger:#f87171; --ok:#34d399;
+    --bg:#fcfcfb; --surface:#faf9f7; --surface2:#f4f2ec; --hover:#f0eee7;
+    --border:#eeebe3; --border-strong:#e3dfd4;
+    --text:#3a382f; --text2:#736e62; --muted:#a39d8e;
+    --accent:#8a52b5; --accent-hover:#75439d; --on-accent:#fff; --accent-soft:rgba(138,82,181,.12);
+    --danger:#c0392b; --ok:#1e874b;
+    --kbd-bg:#f4f2ec; --kbd-border:#e3dfd4;
+    --shadow-sm:0 1px 2px rgba(0,0,0,.04);
+    --shadow:0 4px 16px rgba(0,0,0,.06),0 1px 4px rgba(0,0,0,.04);
+    --radius:12px;
   }
+  @media (prefers-color-scheme:dark){:root{
+    --bg:#161615; --surface:#1f1f1e; --surface2:#292928; --hover:#2e2e2c;
+    --border:#33322f; --border-strong:#464544;
+    --text:#ededea; --text2:#b3b2ad; --muted:#8f8d87;
+    --accent:#b98fd6; --accent-hover:#c9a4e6; --on-accent:#1a1a1a; --accent-soft:rgba(185,143,214,.16);
+    --danger:#f87171; --ok:#34d399;
+    --kbd-bg:#2e2e2c; --kbd-border:#464544;
+    --shadow-sm:0 1px 2px rgba(0,0,0,.3);
+    --shadow:0 4px 16px rgba(0,0,0,.35),0 1px 4px rgba(0,0,0,.25);
+  }}
   *{box-sizing:border-box}
-  body{margin:0;font-family:'Figtree','Segoe UI',system-ui,sans-serif;background:var(--bg);color:var(--text);font-size:15px}
+  body{margin:0;font-family:'Manrope','Segoe UI',system-ui,sans-serif;background:var(--bg);color:var(--text);font-size:14px;-webkit-font-smoothing:antialiased}
   .app{display:flex;height:100vh;overflow:hidden}
-  /* left sidebar nav — Wispr hub style */
-  .sidebar{width:208px;flex-shrink:0;background:#161615;border-right:1px solid var(--line);display:flex;flex-direction:column;padding:18px 12px}
-  .brand{font-weight:700;font-size:17px;display:flex;align-items:center;gap:8px;padding:6px 10px 18px}
-  .brand .dot{color:var(--accent)}
+
+  /* ── sidebar ── */
+  .sidebar{width:236px;flex-shrink:0;background:var(--surface);border-right:1px solid var(--border);display:flex;flex-direction:column;padding:20px 14px}
+  .brand{font-weight:800;font-size:18px;letter-spacing:-.02em;display:flex;align-items:center;gap:9px;padding:6px 12px 20px}
+  .brand .dot{width:11px;height:11px;border-radius:50%;background:var(--accent)}
   nav{display:flex;flex-direction:column;gap:2px}
-  nav button{background:none;border:none;color:var(--muted);padding:10px 12px;border-radius:10px;cursor:pointer;font-size:15px;text-align:left;display:flex;align-items:center;gap:11px;width:100%}
-  nav button .ico{font-size:15px;width:18px;text-align:center;opacity:.85}
-  nav button.active{background:var(--panel2);color:var(--text)}
-  nav button:hover:not(.active){background:var(--panel);color:var(--text)}
-  .side-foot{margin-top:auto;padding:10px;font-size:12px;color:var(--muted);line-height:1.5}
-  main{flex:1;overflow-y:auto;padding:30px 36px}
-  section{max-width:760px}
-  .stats{display:flex;gap:28px;margin-bottom:18px}
-  .stats .n{font-size:26px;font-weight:700}
-  .stats .l{color:var(--muted);font-size:13px}
+  nav button{background:none;border:none;color:var(--text2);padding:9px 12px;border-radius:9px;cursor:pointer;font:inherit;font-weight:600;font-size:14px;text-align:left;display:flex;align-items:center;gap:11px;width:100%;transition:background .12s,color .12s}
+  nav button .ico{font-size:15px;width:18px;text-align:center;opacity:.9}
+  nav button.active{background:var(--accent-soft);color:var(--accent)}
+  nav button:hover:not(.active){background:var(--hover);color:var(--text)}
+  .side-foot{margin-top:auto;padding:12px;font-size:12px;color:var(--muted);line-height:1.5;border-top:1px solid var(--border)}
+
+  /* ── content ── */
+  main{flex:1;overflow-y:auto;padding:34px 40px}
+  section{max-width:720px}
+  .page-title{font-size:22px;font-weight:800;letter-spacing:-.02em;margin:0 0 4px}
+  .page-sub{color:var(--text2);font-size:13.5px;margin:0 0 24px}
+
+  /* card grouping settings rows */
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:2px 18px;margin-bottom:20px;box-shadow:var(--shadow-sm)}
+  .set{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:15px 0;border-bottom:1px solid var(--border)}
+  .set:last-child{border-bottom:none}
+  .set .lbl b{display:block;font-weight:600;font-size:14px}
+  .set .lbl .desc{color:var(--text2);font-size:12.5px;margin-top:2px;max-width:420px;line-height:1.45}
+  .set .ctl{flex-shrink:0;display:flex;align-items:center;gap:8px}
+
+  /* inputs */
+  input[type=text],input[type=number],input[type=search],select{font:inherit;background:var(--bg);border:1.5px solid var(--border-strong);color:var(--text);padding:9px 12px;border-radius:9px;font-size:14px;outline:none;transition:border-color .12s,box-shadow .12s}
+  input:focus,select:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+  select{cursor:pointer;min-width:200px}
+  .ctl input[type=number]{width:120px}
+  ::placeholder{color:var(--muted)}
+
+  /* buttons */
+  button.btn{font:inherit;font-weight:600;background:var(--surface2);border:1px solid var(--border-strong);color:var(--text);padding:9px 16px;border-radius:9px;cursor:pointer;font-size:13.5px;transition:.12s}
+  button.btn:hover{background:var(--hover)}
+  button.btn.accent{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+  button.btn.accent:hover{background:var(--accent-hover);border-color:var(--accent-hover)}
+  button.btn.ghost{background:none;border-color:transparent}
+  button.btn.ghost:hover{background:var(--hover)}
+  button.btn.sm{padding:6px 12px;font-size:13px}
+
+  /* toggle switch */
+  .switch{position:relative;display:inline-block;width:42px;height:24px;flex-shrink:0}
+  .switch input{opacity:0;width:0;height:0}
+  .switch .track{position:absolute;inset:0;background:var(--border-strong);border-radius:999px;transition:.18s;cursor:pointer}
+  .switch .track:before{content:"";position:absolute;height:18px;width:18px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.18s;box-shadow:var(--shadow-sm)}
+  .switch input:checked+.track{background:var(--accent)}
+  .switch input:checked+.track:before{transform:translateX(18px)}
+
+  /* stats (home) */
+  .stats{display:flex;gap:14px;margin-bottom:22px}
+  .stat{flex:1;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px 18px;box-shadow:var(--shadow-sm)}
+  .stat .n{font-size:27px;font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+  .stat .l{color:var(--text2);font-size:12.5px;margin-top:2px}
+
+  /* history feed */
   .toolbar{display:flex;gap:10px;margin-bottom:16px}
-  button.btn{background:var(--panel2);border:1px solid var(--line);color:var(--text);padding:9px 16px;border-radius:9px;cursor:pointer;font-size:14px}
-  button.btn:hover{border-color:var(--muted)}
-  button.btn.accent{background:var(--accent);border-color:var(--accent);color:#1a1a1a;font-weight:600}
-  button.btn.accent:hover{background:var(--accent2)}
-  button.btn.ghost{background:none}
-  .entry{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:12px;display:flex;gap:14px}
-  .entry .time{color:var(--muted);font-size:12px;min-width:118px;padding-top:2px;white-space:nowrap}
+  .toolbar input[type=search]{flex:1}
+  .entry{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:14px 16px;margin-bottom:10px;display:flex;gap:14px;box-shadow:var(--shadow-sm)}
+  .entry .time{color:var(--muted);font-size:12px;min-width:120px;padding-top:2px;white-space:nowrap;font-variant-numeric:tabular-nums}
   .entry .body{flex:1;min-width:0}
-  .entry .clean{white-space:pre-wrap;word-break:break-word;line-height:1.5}
-  .entry .raw{color:var(--muted);font-size:13px;margin-top:8px;white-space:pre-wrap;display:none}
-  .entry .acts{display:flex;gap:6px;opacity:0;transition:.15s}
+  .entry .clean{white-space:pre-wrap;word-break:break-word;line-height:1.55}
+  .entry .raw{color:var(--text2);font-size:13px;margin-top:8px;white-space:pre-wrap;display:none}
+  .entry .acts{display:flex;gap:4px;opacity:0;transition:.15s}
   .entry:hover .acts{opacity:1}
-  .iconbtn{background:none;border:none;color:var(--muted);cursor:pointer;padding:5px;border-radius:6px;font-size:15px}
-  .iconbtn:hover{background:var(--panel2);color:var(--text)}
+  .iconbtn{background:none;border:none;color:var(--muted);cursor:pointer;padding:6px;border-radius:7px;font-size:15px;line-height:1}
+  .iconbtn:hover{background:var(--hover);color:var(--text)}
   .iconbtn.del:hover{color:var(--danger)}
-  .empty{color:var(--muted);text-align:center;padding:60px 0}
-  .field{margin-bottom:18px}
-  .field label{display:block;margin-bottom:6px;color:var(--muted);font-size:13px}
-  .field input[type=text],.field input[type=number],.field select{width:100%;background:var(--panel);border:1px solid var(--line);color:var(--text);padding:10px 12px;border-radius:9px;font-size:14px}
-  .row{display:flex;gap:16px}.row>*{flex:1}
-  .check{display:flex;align-items:center;gap:10px}
-  .check input{width:18px;height:18px;accent-color:var(--accent)}
-  .hkrow{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
-  .hkrow select{max-width:210px}
-  .mk{display:flex;align-items:center;gap:6px;color:var(--text);font-size:14px;cursor:pointer}
-  .mk input{width:17px;height:17px;accent-color:var(--accent)}
-  .hkcap{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
-  .hk-pill{display:inline-flex;align-items:center;gap:4px;min-height:44px;min-width:200px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 14px;cursor:pointer;color:var(--text);font-size:14px}
+  .empty{color:var(--text2);text-align:center;padding:56px 0;font-size:13.5px}
+
+  /* hotkey keycaps + capture */
+  .hkwrap{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  .hk-pill{display:inline-flex;align-items:center;gap:5px;min-height:42px;min-width:190px;background:var(--bg);border:1.5px solid var(--border-strong);border-radius:10px;padding:7px 12px;cursor:pointer;transition:.12s}
   .hk-pill:hover{border-color:var(--muted)}
-  .hk-pill.capturing{border-color:var(--accent);box-shadow:0 0 0 3px rgba(162,110,193,.22)}
-  .hk-pill .ph{color:var(--muted)}
-  .kbd{display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:28px;padding:0 9px;background:var(--panel2);border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;font-size:13px;font-weight:600}
-  .hk-plus{color:var(--muted);font-size:12px;margin:0 2px}
+  .hk-pill.capturing{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+  .hk-pill .ph{color:var(--muted);font-size:13.5px}
+  .kbd{display:inline-flex;align-items:center;justify-content:center;min-width:26px;height:28px;padding:0 9px;background:var(--kbd-bg);border:1px solid var(--kbd-border);border-bottom-width:2px;border-radius:6px;font-size:12.5px;font-weight:700}
+  .hk-plus{color:var(--muted);font-size:12px;margin:0 1px}
   .hk-err{color:var(--danger)}
-  .save-row{display:flex;gap:10px;align-items:center;margin-top:8px}
-  .status{color:var(--ok);font-size:13px}
-  .chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
-  .chip{background:var(--panel2);border:1px solid var(--line);border-radius:20px;padding:6px 10px 6px 14px;display:flex;align-items:center;gap:8px;font-size:14px}
-  .chip button{background:none;border:none;color:var(--muted);cursor:pointer;font-size:15px;line-height:1}
+  .hint{color:var(--text2);font-size:12.5px;margin-top:8px;line-height:1.5}
+
+  /* mode cards (record mode) */
+  .modecards{display:flex;gap:12px}
+  .modecard{flex:1;background:var(--surface);border:1.5px solid var(--border-strong);border-radius:var(--radius);padding:14px 16px;cursor:pointer;transition:.12s}
+  .modecard:hover{border-color:var(--muted)}
+  .modecard.sel{border-color:var(--accent);background:var(--accent-soft)}
+  .modecard b{display:block;font-weight:700;font-size:14px;margin-bottom:3px}
+  .modecard span{color:var(--text2);font-size:12.5px;line-height:1.4}
+
+  /* chips (dictionary) */
+  .chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+  .chip{background:var(--surface2);border:1px solid var(--border-strong);border-radius:999px;padding:6px 8px 6px 14px;display:flex;align-items:center;gap:8px;font-size:13.5px}
+  .chip button{background:none;border:none;color:var(--muted);cursor:pointer;font-size:14px;line-height:1;padding:2px}
   .chip button:hover{color:var(--danger)}
   .addrow{display:flex;gap:10px}.addrow input{flex:1}
-  .hint{color:var(--muted);font-size:12px;margin-top:6px}
-  .toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--line);padding:10px 18px;border-radius:10px;opacity:0;transition:.2s;pointer-events:none}
+
+  .save-row{display:flex;gap:10px;align-items:center;margin-top:18px}
+  .status{color:var(--ok);font-size:13px}
+  .subhead{font-weight:800;font-size:15px;margin:26px 0 12px;letter-spacing:-.01em}
+  .whisper{display:flex;align-items:center;gap:9px;font-size:13px;color:var(--text2)}
+  .whisper .badge{width:8px;height:8px;border-radius:50%;background:var(--muted);flex-shrink:0}
+
+  .toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--text);color:var(--bg);padding:10px 18px;border-radius:10px;opacity:0;transition:.2s;pointer-events:none;font-size:13.5px;box-shadow:var(--shadow)}
   .toast.show{opacity:1}
 </style>
 </head>
 <body>
 <div class="app">
 <aside class="sidebar">
-  <div class="brand"><span class="dot">●</span> FreeFlow</div>
+  <div class="brand"><span class="dot"></span> FreeFlow</div>
   <nav>
-    <button data-tab="history" class="active"><span class="ico">🕘</span> История</button>
-    <button data-tab="settings"><span class="ico">⚙</span> Настройки</button>
+    <button data-tab="home" class="active"><span class="ico">🏠</span> Главная</button>
+    <button data-tab="general"><span class="ico">⚙</span> Общие</button>
+    <button data-tab="hotkeys"><span class="ico">⌨</span> Горячие клавиши</button>
     <button data-tab="dict"><span class="ico">📖</span> Словарь</button>
-    <button data-tab="snip"><span class="ico">↹</span> Автозамены</button>
     <button data-tab="apps"><span class="ico">▦</span> Программы</button>
+    <button data-tab="system"><span class="ico">🔊</span> Система</button>
   </nav>
   <div class="side-foot" id="sideStatus"></div>
 </aside>
 
 <main>
-  <section id="history">
+  <!-- ── Главная / история ── -->
+  <section id="home">
+    <h1 class="page-title">Главная</h1>
+    <p class="page-sub">Все надиктовки в одной ленте. Зажми горячую клавишу и говори.</p>
     <div class="stats">
-      <div><div class="n" id="stWords">–</div><div class="l">слов всего</div></div>
-      <div><div class="n" id="stCount">–</div><div class="l">надиктовок</div></div>
-      <div><div class="n" id="stSaved">–</div><div class="l">≈ мин сэкономлено</div></div>
+      <div class="stat"><div class="n" id="stWords">–</div><div class="l">слов всего</div></div>
+      <div class="stat"><div class="n" id="stCount">–</div><div class="l">надиктовок</div></div>
+      <div class="stat"><div class="n" id="stSaved">–</div><div class="l">≈ минут сэкономлено</div></div>
     </div>
     <div class="toolbar">
-      <input type="search" id="histSearch" placeholder="Поиск по истории…" oninput="renderFeed()"
-             style="flex:1;background:var(--panel);border:1px solid var(--line);color:var(--text);padding:9px 14px;border-radius:9px;font-size:14px">
-      <button class="btn" onclick="copyAll()">📋 Копировать всё</button>
-      <button class="btn ghost" onclick="clearHistory()">Очистить историю</button>
-      <button class="btn ghost" onclick="loadHistory()">⟳ Обновить</button>
+      <input type="search" id="histSearch" placeholder="Поиск по истории…" oninput="renderFeed()">
+      <button class="btn sm" onclick="copyAll()">Копировать всё</button>
+      <button class="btn ghost sm" onclick="clearHistory()">Очистить</button>
+      <button class="btn ghost sm" onclick="loadHistory()">Обновить</button>
     </div>
     <div id="feed"></div>
   </section>
 
-  <section id="settings" style="display:none">
-    <div id="whisperStatus" class="field" style="padding:10px 14px;border:1px solid var(--line);border-radius:9px;background:var(--panel);margin-bottom:18px;font-size:13px;color:var(--muted)">Распознавалка: …</div>
-    <div class="row">
-      <div class="field">
-        <label>Режим записи</label>
-        <select id="s_recmode">
-          <option value="hold">Зажать и говорить (отпустил — стоп)</option>
-          <option value="toggle">Нажать → говорить → нажать (стоп)</option>
-        </select>
+  <!-- ── Общие ── -->
+  <section id="general" style="display:none">
+    <h1 class="page-title">Общие</h1>
+    <p class="page-sub">Язык распознавания и как текст попадает в окно.</p>
+    <div class="card">
+      <div class="set">
+        <div class="lbl"><b>Язык</b><div class="desc">На каком языке говоришь.</div></div>
+        <div class="ctl"><select id="s_lang"><option value="ru">Русский</option><option value="en">English</option><option value="auto">Авто</option></select></div>
       </div>
-      <div class="field">
-        <label>Язык</label>
-        <select id="s_lang"><option value="ru">Русский</option><option value="en">English</option><option value="auto">Авто</option></select>
+      <div class="set">
+        <div class="lbl"><b>Способ вставки</b><div class="desc">Вставка быстрее; печать по буквам — если вставка не срабатывает в программе.</div></div>
+        <div class="ctl"><select id="s_mode"><option value="paste">Вставка (Ctrl+V)</option><option value="type">Печать по буквам</option></select></div>
       </div>
-    </div>
-    <div class="field">
-      <label>Горячая клавиша</label>
-      <div class="hkcap">
-        <button type="button" id="hk_pill" class="hk-pill"><span id="hk_pill_body"></span></button>
-        <button type="button" class="btn" onclick="resetHotkey()">Сбросить</button>
-        <span class="hint" id="hk_status"></span>
-      </div>
-      <div class="hint">Нажми на плашку и введи сочетание (напр. Ctrl+Alt+Space или правый Ctrl). Применяется после «Перезапустить».</div>
-    </div>
-    <div class="field check"><input type="checkbox" id="s_llm"><label style="margin:0">Причёсывать текст вторым ИИ</label></div>
-    <div class="field">
-      <label>Модель-причёсыватель</label>
-      <select id="s_llm_model"></select>
-    </div>
-    <div class="row">
-      <div class="field">
-        <label>Способ вставки</label>
-        <select id="s_mode"><option value="paste">Вставка (Ctrl+V)</option><option value="type">Печать по буквам</option></select>
-      </div>
-      <div class="field">
-        <label>Мин. длина записи, мс</label>
-        <input type="number" id="s_min" min="0" step="50">
-      </div>
-    </div>
-    <div class="field check"><input type="checkbox" id="s_sounds"><label style="margin:0">Звуки (старт / готово / ошибка)</label></div>
-    <div class="field">
-      <label>Набор звуков</label>
-      <div class="hkrow">
-        <select id="s_soundpack" style="max-width:210px"></select>
-        <span class="mk" style="cursor:default;color:var(--muted)">Проверить:</span>
-        <button type="button" class="btn ghost" onclick="testSound('start')">▶ старт</button>
-        <button type="button" class="btn ghost" onclick="testSound('stop')">▶ готово</button>
-        <button type="button" class="btn ghost" onclick="testSound('error')">▶ ошибка</button>
+      <div class="set">
+        <div class="lbl"><b>Мин. длина записи</b><div class="desc">Короче этого — пропускается (случайное нажатие).</div></div>
+        <div class="ctl"><input type="number" id="s_min" min="0" step="50"> <span class="hint" style="margin:0">мс</span></div>
       </div>
     </div>
     <div class="save-row">
-      <button class="btn accent" onclick="saveSettings()">Сохранить</button>
-      <button class="btn" onclick="restartApp()">↻ Перезапустить FreeFlow</button>
-      <span class="status" id="setStatus"></span>
+      <button class="btn accent" onclick="saveGeneral()">Сохранить</button>
+      <span class="status" id="genStatus"></span>
     </div>
   </section>
 
+  <!-- ── Горячие клавиши ── -->
+  <section id="hotkeys" style="display:none">
+    <h1 class="page-title">Горячие клавиши</h1>
+    <p class="page-sub">Клавиша, которой запускается надиктовка, и как она себя ведёт.</p>
+
+    <div class="subhead" style="margin-top:0">Клавиша</div>
+    <div class="hkwrap">
+      <button type="button" id="hk_pill" class="hk-pill"><span id="hk_pill_body"></span></button>
+      <button type="button" class="btn sm" onclick="resetHotkey()">Сбросить</button>
+      <span class="hint" id="hk_status" style="margin:0"></span>
+    </div>
+    <div class="hint">Нажми на плашку и введи сочетание (напр. Ctrl+Alt+Space или правый Ctrl). До 3 клавиш; нужен модификатор, либо отдельная клавиша вроде F9 / CapsLock.</div>
+
+    <div class="subhead">Как записывать</div>
+    <div class="modecards">
+      <div class="modecard" data-mode="hold" onclick="pickMode('hold')">
+        <b>Зажать и говорить</b><span>Держишь клавишу — идёт запись, отпустил — стоп.</span>
+      </div>
+      <div class="modecard" data-mode="toggle" onclick="pickMode('toggle')">
+        <b>Нажать → стоп</b><span>Нажал — пошла запись, нажал ещё раз — стоп.</span>
+      </div>
+    </div>
+
+    <div class="save-row">
+      <button class="btn accent" onclick="saveHotkey()">Сохранить</button>
+      <button class="btn" onclick="restartApp()">Перезапустить FreeFlow</button>
+      <span class="status" id="hkSaveStatus"></span>
+    </div>
+    <div class="hint">Клавиша и режим применяются после перезапуска.</div>
+  </section>
+
+  <!-- ── Словарь + автозамены ── -->
   <section id="dict" style="display:none">
-    <p class="hint" style="margin-top:0">Слова, которые распознавалка должна писать правильно: бренды, имена, термины.</p>
+    <h1 class="page-title">Словарь</h1>
+    <p class="page-sub">Слова, которые распознавалка должна писать правильно, и короткие автозамены.</p>
+
+    <div class="subhead" style="margin-top:0">Правильные слова</div>
+    <p class="hint" style="margin-top:0;margin-bottom:12px">Бренды, имена, термины — чтобы не искажались.</p>
     <div class="chips" id="chips"></div>
     <div class="addrow">
       <input type="text" id="newTerm" placeholder="Добавить слово…" onkeydown="if(event.key==='Enter')addTerm()">
       <button class="btn" onclick="addTerm()">Добавить</button>
     </div>
     <div class="save-row"><button class="btn accent" onclick="saveDict()">Сохранить словарь</button><span class="status" id="dictStatus"></span></div>
-  </section>
 
-  <section id="snip" style="display:none">
-    <p class="hint" style="margin-top:0">Короткое слово-триггер разворачивается в полный текст. Напр. «мой адрес» → полный адрес. Срабатывает по целому слову, регистр не важен.</p>
+    <div class="subhead">Автозамены</div>
+    <p class="hint" style="margin-top:0;margin-bottom:12px">Короткое слово-триггер разворачивается в полный текст. Срабатывает по целому слову, регистр не важен.</p>
     <div id="snipList"></div>
     <div class="addrow" style="margin-top:12px">
       <input type="text" id="snTrigger" placeholder="Триггер (напр. мой адрес)" style="flex:0 0 220px">
@@ -189,26 +257,71 @@
     <div class="save-row"><button class="btn accent" onclick="saveSnips()">Сохранить автозамены</button><span class="status" id="snipStatus"></span></div>
   </section>
 
+  <!-- ── Программы ── -->
   <section id="apps" style="display:none">
-    <p class="hint" style="margin-top:0">Правила под программу. По имени окна (напр. <b>WindowsTerminal.exe</b>, <b>Code.exe</b>) — вставлять сырой текст без чистки, либо своя инструкция причёсывателю. Программа определяется в момент старта записи.</p>
+    <h1 class="page-title">Программы</h1>
+    <p class="page-sub">Особые правила под конкретную программу — по имени окна.</p>
+    <p class="hint" style="margin-top:0">Напр. <b>WindowsTerminal.exe</b>, <b>Code.exe</b> — вставлять сырой текст без чистки, либо своя инструкция причёсывателю. Программа определяется в момент старта записи.</p>
     <div id="appList"></div>
-    <div style="background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin-top:12px">
-      <div class="row">
-        <div class="field" style="margin-bottom:12px">
-          <label>Имя программы (часть)</label>
-          <input type="text" id="apMatch" placeholder="напр. WindowsTerminal.exe">
-        </div>
-        <div class="field check" style="align-items:flex-end;padding-bottom:12px">
-          <input type="checkbox" id="apVerbatim"><label style="margin:0">Сырой текст (без причёсывания)</label>
-        </div>
+    <div class="card" style="padding:16px 18px;margin-top:14px">
+      <div class="set" style="border:none;padding:6px 0">
+        <div class="lbl"><b>Имя программы (часть)</b></div>
+        <div class="ctl"><input type="text" id="apMatch" placeholder="напр. WindowsTerminal.exe" style="width:260px"></div>
       </div>
-      <div class="field" style="margin-bottom:12px">
-        <label>Своя инструкция причёсывателю (необязательно, игнорируется при «сыром»)</label>
-        <input type="text" id="apPrompt" placeholder="напр. Оформи как код-комментарий, без заглавных">
+      <div class="set" style="border:none;padding:6px 0">
+        <div class="lbl"><b>Сырой текст</b><div class="desc">Без причёсывания вторым ИИ.</div></div>
+        <div class="ctl"><label class="switch"><input type="checkbox" id="apVerbatim"><span class="track"></span></label></div>
       </div>
-      <button class="btn" onclick="addRule()">Добавить правило</button>
+      <div class="set" style="border:none;padding:6px 0;align-items:flex-start">
+        <div class="lbl"><b>Своя инструкция</b><div class="desc">Необязательно, игнорируется при «сыром».</div></div>
+        <div class="ctl"><input type="text" id="apPrompt" placeholder="напр. оформи как код-комментарий" style="width:260px"></div>
+      </div>
+      <div style="padding:6px 0 2px"><button class="btn" onclick="addRule()">Добавить правило</button></div>
     </div>
     <div class="save-row"><button class="btn accent" onclick="saveRules()">Сохранить правила</button><span class="status" id="appStatus"></span></div>
+  </section>
+
+  <!-- ── Система ── -->
+  <section id="system" style="display:none">
+    <h1 class="page-title">Система</h1>
+    <p class="page-sub">Звуки, второй ИИ для чистки текста и состояние распознавалки.</p>
+
+    <div class="card">
+      <div class="set">
+        <div class="lbl"><b>Звуки</b><div class="desc">Короткий сигнал на старте, готовности и ошибке.</div></div>
+        <div class="ctl"><label class="switch"><input type="checkbox" id="s_sounds"><span class="track"></span></label></div>
+      </div>
+      <div class="set">
+        <div class="lbl"><b>Набор звуков</b><div class="desc">Проверить: старт / готово / ошибка.</div></div>
+        <div class="ctl">
+          <select id="s_soundpack" style="min-width:150px"></select>
+          <button type="button" class="btn ghost sm" onclick="testSound('start')">▶</button>
+          <button type="button" class="btn ghost sm" onclick="testSound('stop')">▶</button>
+          <button type="button" class="btn ghost sm" onclick="testSound('error')">▶</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="set">
+        <div class="lbl"><b>Причёсывать текст вторым ИИ</b><div class="desc">Расставляет знаки и заглавные, не меняя слов.</div></div>
+        <div class="ctl"><label class="switch"><input type="checkbox" id="s_llm"><span class="track"></span></label></div>
+      </div>
+      <div class="set">
+        <div class="lbl"><b>Модель-причёсыватель</b><div class="desc">Локальная модель Ollama.</div></div>
+        <div class="ctl"><select id="s_llm_model"></select></div>
+      </div>
+    </div>
+
+    <div class="card" style="padding:14px 18px">
+      <div class="whisper" id="whisperStatus"><span class="badge"></span> Распознавалка: …</div>
+    </div>
+
+    <div class="save-row">
+      <button class="btn accent" onclick="saveSystem()">Сохранить</button>
+      <button class="btn" onclick="restartApp()">Перезапустить FreeFlow</button>
+      <span class="status" id="sysStatus"></span>
+    </div>
   </section>
 </main>
 </div>
@@ -217,16 +330,18 @@
 
 <script>
 const $ = s => document.querySelector(s);
-let cfg = {}, dict = [], snips = [], rules = [];
+const PAGES = ['home','general','hotkeys','dict','apps','system'];
+let cfg = {}, dict = [], snips = [], rules = [], recMode = 'hold';
 
 // tabs
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('active',x===b));
-  ['history','settings','dict','snip','apps'].forEach(t=>$('#'+t).style.display=(t===b.dataset.tab)?'block':'none');
+  PAGES.forEach(t=>$('#'+t).style.display=(t===b.dataset.tab)?'block':'none');
 });
 
 function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),1600);}
 function esc(s){return (s||'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));}
+function flash(id,msg){const e=$('#'+id);if(!e)return;e.textContent=msg||'Сохранено';setTimeout(()=>e.textContent='',3000);}
 
 // ---------- history ----------
 async function loadHistory(){
@@ -241,7 +356,7 @@ function hl(s, q){
   s = esc(s);
   if(!q) return s;
   const re = new RegExp('('+q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+')','gi');
-  return s.replace(re,'<mark style="background:var(--accent);color:#1a1a1a;border-radius:3px">$1</mark>');
+  return s.replace(re,'<mark style="background:var(--accent-soft);color:var(--accent);border-radius:3px;padding:0 2px">$1</mark>');
 }
 function renderFeed(){
   const feed = $('#feed');
@@ -280,14 +395,13 @@ async function clearHistory(){
   await fetch('/api/history/clear',{method:'POST'}); loadHistory();
 }
 
-// ---------- settings: hotkey capture pill ----------
-let currentHotkey='RightCtrl';   // stored combo string, e.g. "Ctrl+Alt+Space" or "RightCtrl"
+// ---------- hotkey capture pill ----------
+let currentHotkey='RightCtrl';
 let capturing=false;
-let capDown=new Map();            // event.code -> descriptor, keys held during capture
+let capDown=new Map();
 const GENERIC={LeftCtrl:'Ctrl',RightCtrl:'Ctrl',LeftAlt:'Alt',RightAlt:'Alt',LeftShift:'Shift',RightShift:'Shift',Win:'Win'};
 const MODORDER=['Ctrl','Alt','Shift','Win'];
 
-// event.code -> token understood by the app (src/hotkey.rs)
 function codeToToken(code){
   const mods={ControlLeft:'LeftCtrl',ControlRight:'RightCtrl',AltLeft:'LeftAlt',AltRight:'RightAlt',
     ShiftLeft:'LeftShift',ShiftRight:'RightShift',MetaLeft:'Win',MetaRight:'Win'};
@@ -358,7 +472,7 @@ function finalizeCapture(){
     if(!gm.length && !main.standalone) err='Нужен модификатор (Ctrl/Alt/Shift/Win) — или клавиша вроде F9 / CapsLock.';
     else combo=[...gm, main.token];
   } else if(mods.length===1){
-    combo=[mods[0].token];        // single modifier as a standalone trigger (side-specific)
+    combo=[mods[0].token];
   } else if(!mods.length){
     err='Нажми клавишу.';
   } else {
@@ -377,94 +491,102 @@ function resetHotkey(){
   hkStatus('Сброшено на правый Ctrl.');
   renderPill();
 }
-$('#hk_pill').addEventListener('click',toggleCapture);
+function pickMode(m){
+  recMode=m;
+  document.querySelectorAll('.modecard').forEach(c=>c.classList.toggle('sel',c.dataset.mode===m));
+}
+async function saveHotkey(){
+  if(capturing) stopCapture();
+  if(!currentHotkey){ alert('Задай горячую клавишу.'); return; }
+  await fetch('/api/config',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({hotkey:currentHotkey,record_mode:recMode})});
+  flash('hkSaveStatus','Сохранено — нажми «Перезапустить», чтобы применить');
+}
 
+// ---------- config load / saves ----------
 async function loadConfig(){
   cfg = await (await fetch('/api/config')).json();
-  $('#s_recmode').value = cfg.record_mode||'hold';
   currentHotkey = cfg.hotkey||'RightCtrl';
   renderPill();
+  pickMode(cfg.record_mode||'hold');
   $('#s_lang').value = cfg.language||'ru';
-  $('#s_llm').checked = !!(cfg.llm&&cfg.llm.enabled);
   $('#s_mode').value = (cfg.insert&&cfg.insert.mode)||'paste';
   $('#s_min').value = cfg.min_record_ms||350;
+  $('#s_llm').checked = !!(cfg.llm&&cfg.llm.enabled);
   $('#s_sounds').checked = cfg.sounds!==false;
   const packs = (await (await fetch('/api/sound-packs')).json()).packs||['default'];
   const curPack = cfg.sound_pack||'default';
   $('#s_soundpack').innerHTML = packs.map(p=>`<option ${p===curPack?'selected':''}>${p}</option>`).join('');
-  dict = Array.isArray(cfg.dictionary)?cfg.dictionary.slice():[];
-  renderDict();
-  snips = Array.isArray(cfg.snippets)?cfg.snippets.slice():[];
-  renderSnips();
-  rules = Array.isArray(cfg.app_rules)?cfg.app_rules.slice():[];
-  renderRules();
+  dict = Array.isArray(cfg.dictionary)?cfg.dictionary.slice():[]; renderDict();
+  snips = Array.isArray(cfg.snippets)?cfg.snippets.slice():[]; renderSnips();
+  rules = Array.isArray(cfg.app_rules)?cfg.app_rules.slice():[]; renderRules();
   const models = (await (await fetch('/api/ollama-models')).json()).models||[];
   const cur = (cfg.llm&&cfg.llm.model)||'';
   const opts = models.length?models:[cur].filter(Boolean);
   if(cur && !opts.includes(cur)) opts.unshift(cur);
   $('#s_llm_model').innerHTML = opts.map(m=>`<option ${m===cur?'selected':''}>${m}</option>`).join('');
 }
-async function saveSettings(){
-  if(capturing) stopCapture();
-  const hk = currentHotkey;
-  if(!hk){ alert('Задай горячую клавишу.'); return; }
-  const patch={
-    hotkey:hk, record_mode:$('#s_recmode').value, language:$('#s_lang').value,
+async function saveGeneral(){
+  await fetch('/api/config',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+    language:$('#s_lang').value, insert:{mode:$('#s_mode').value}, min_record_ms:parseInt($('#s_min').value)||350,
+  })});
+  flash('genStatus','Сохранено (со следующей надиктовки)');
+}
+async function saveSystem(){
+  await fetch('/api/config',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({
     sounds:$('#s_sounds').checked, sound_pack:$('#s_soundpack').value,
-    min_record_ms:parseInt($('#s_min').value)||350,
-    insert:{mode:$('#s_mode').value},
     llm:{enabled:$('#s_llm').checked, model:$('#s_llm_model').value},
-  };
-  await fetch('/api/config',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(patch)});
-  $('#setStatus').textContent='Сохранено (применится со следующей надиктовки; клавиша — после перезапуска)';
-  setTimeout(()=>$('#setStatus').textContent='',5000);
+  })});
+  flash('sysStatus','Сохранено (со следующей надиктовки)');
 }
 async function loadWhisperStatus(){
   const el=$('#whisperStatus'); if(!el) return;
   try{
     const h=await (await fetch('/health')).json();
     const dev = h.device==='cuda'?'видеокарта':'процессор';
-    if(h.state==='ready') el.innerHTML=`Распознавалка: <b style="color:var(--ok)">работает</b> — модель <b>${esc(h.model)}</b>, ${dev}`;
-    else if(h.state==='error') el.innerHTML=`Распознавалка: <b style="color:var(--danger)">ошибка</b> — ${esc(h.error||'')}`;
-    else el.innerHTML=`Распознавалка: загружается (${esc(h.model||'')})…`;
+    const badge = h.state==='ready'?'var(--ok)':(h.state==='error'?'var(--danger)':'var(--muted)');
+    let txt;
+    if(h.state==='ready') txt=`Распознавалка работает — модель <b>${esc(h.model)}</b>, ${dev}`;
+    else if(h.state==='error') txt=`Распознавалка: ошибка — ${esc(h.error||'')}`;
+    else txt=`Распознавалка загружается (${esc(h.model||'')})…`;
+    el.innerHTML=`<span class="badge" style="background:${badge}"></span> ${txt}`;
     const side=$('#sideStatus');
-    if(side){
-      const dot = h.state==='ready'?'var(--ok)':(h.state==='error'?'var(--danger)':'var(--muted)');
-      side.innerHTML=`<span style="color:${dot}">●</span> ${h.state==='ready'?esc(h.model):(h.state==='error'?'ошибка':'загрузка…')}`;
-    }
-  }catch(e){ el.innerHTML='Распознавалка: <b style="color:var(--danger)">не отвечает</b>'; const s=$('#sideStatus'); if(s) s.innerHTML='<span style="color:var(--danger)">●</span> не отвечает'; }
+    if(side) side.innerHTML=`<span style="color:${badge}">●</span> ${h.state==='ready'?esc(h.model):(h.state==='error'?'ошибка':'загрузка…')}`;
+  }catch(e){
+    el.innerHTML='<span class="badge" style="background:var(--danger)"></span> Распознавалка не отвечает';
+    const s=$('#sideStatus'); if(s) s.innerHTML='<span style="color:var(--danger)">●</span> не отвечает';
+  }
 }
 async function testSound(which){
   await fetch('/api/test-sound',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pack:$('#s_soundpack').value,which})});
 }
 async function restartApp(){
-  $('#setStatus').textContent='Перезапускаю…';
   await fetch('/api/restart',{method:'POST'});
-  setTimeout(()=>{$('#setStatus').textContent='Перезапущено';setTimeout(()=>$('#setStatus').textContent='',3000);},1500);
+  toast('Перезапускаю…');
+  setTimeout(loadWhisperStatus,2500);
 }
 
 // ---------- dictionary ----------
 function renderDict(){
-  $('#chips').innerHTML = dict.map((t,i)=>`<span class="chip">${esc(t)}<button onclick="rm(${i})">✕</button></span>`).join('') || '<span class="hint">Пусто</span>';
+  $('#chips').innerHTML = dict.map((t,i)=>`<span class="chip">${esc(t)}<button onclick="rm(${i})">✕</button></span>`).join('') || '<span class="hint" style="margin:0">Пусто</span>';
 }
 function addTerm(){const v=$('#newTerm').value.trim();if(v&&!dict.includes(v)){dict.push(v);$('#newTerm').value='';renderDict();}}
 function rm(i){dict.splice(i,1);renderDict();}
 async function saveDict(){
   await fetch('/api/config',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({dictionary:dict})});
-  $('#dictStatus').textContent='Сохранено';setTimeout(()=>$('#dictStatus').textContent='',3000);
+  flash('dictStatus');
 }
 
-// ---------- snippets (auto-replacements) ----------
+// ---------- snippets ----------
 function renderSnips(){
   $('#snipList').innerHTML = snips.length ? snips.map((s,i)=>`
     <div class="entry" style="align-items:center">
       <div class="body" style="display:flex;gap:12px;align-items:center">
-        <span class="kbd" style="height:auto;padding:4px 10px">${esc(s.trigger)}</span>
+        <span class="kbd" style="height:auto;padding:5px 10px">${esc(s.trigger)}</span>
         <span class="hk-plus">→</span>
         <span class="clean" style="flex:1">${esc(s.replacement)}</span>
       </div>
       <div class="acts" style="opacity:1"><button class="iconbtn del" title="Удалить" onclick="rmSnip(${i})">🗑</button></div>
-    </div>`).join('') : '<span class="hint">Пусто</span>';
+    </div>`).join('') : '<span class="hint" style="margin:0">Пусто</span>';
 }
 function addSnip(){
   const t=$('#snTrigger').value.trim(), r=$('#snReplace').value.trim();
@@ -475,7 +597,7 @@ function addSnip(){
 function rmSnip(i){ snips.splice(i,1); renderSnips(); }
 async function saveSnips(){
   await fetch('/api/config',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({snippets:snips})});
-  $('#snipStatus').textContent='Сохранено';setTimeout(()=>$('#snipStatus').textContent='',3000);
+  flash('snipStatus');
 }
 
 // ---------- per-app rules ----------
@@ -486,13 +608,13 @@ function renderRules(){
     return `<div class="entry" style="align-items:center">
       <div class="body">
         <div style="display:flex;gap:10px;align-items:center">
-          <span class="kbd" style="height:auto;padding:4px 10px">${esc(r.process_match)}</span>
+          <span class="kbd" style="height:auto;padding:5px 10px">${esc(r.process_match)}</span>
           <span class="hint" style="margin:0">— ${mode}</span>
         </div>${extra}
       </div>
       <div class="acts" style="opacity:1"><button class="iconbtn del" title="Удалить" onclick="rmRule(${i})">🗑</button></div>
     </div>`;
-  }).join('') : '<span class="hint">Пусто — везде одинаковая обработка.</span>';
+  }).join('') : '<span class="hint" style="margin:0">Пусто — везде одинаковая обработка.</span>';
 }
 function addRule(){
   const m=$('#apMatch').value.trim();
@@ -504,9 +626,10 @@ function addRule(){
 function rmRule(i){ rules.splice(i,1); renderRules(); }
 async function saveRules(){
   await fetch('/api/config',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({app_rules:rules})});
-  $('#appStatus').textContent='Сохранено';setTimeout(()=>$('#appStatus').textContent='',3000);
+  flash('appStatus');
 }
 
+$('#hk_pill').addEventListener('click',toggleCapture);
 loadHistory(); loadConfig(); loadWhisperStatus();
 </script>
 </body>
