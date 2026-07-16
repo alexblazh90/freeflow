@@ -83,7 +83,8 @@ fn create() -> Result<(), String> {
                     hInstance: hinst.into(),
                     lpszClassName: w!("FreeFlowPanel"),
                     hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-                    hbrBackground: HBRUSH(CreateSolidBrush(windows::Win32::Foundation::COLORREF(0x1a1a1a)).0),
+                    // Light sand #fcfcfb (BGR) so the pre-WebView flash matches the page.
+                    hbrBackground: HBRUSH(CreateSolidBrush(windows::Win32::Foundation::COLORREF(0x00fbfcfc)).0),
                     ..Default::default()
                 };
                 RegisterClassW(&wc);
@@ -114,14 +115,28 @@ fn create() -> Result<(), String> {
         )
         .map_err(|e| e.to_string())?;
 
-        // Dark title bar to match the dark UI (Wispr-like), Win10 2004+.
-        let dark: i32 = 1;
-        let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
-            hwnd,
-            windows::Win32::Graphics::Dwm::DWMWA_USE_IMMERSIVE_DARK_MODE,
-            &dark as *const i32 as *const core::ffi::c_void,
-            std::mem::size_of::<i32>() as u32,
-        );
+        // Title bar in the page's sand palette (Wispr hub is light): caption
+        // #fcfcfb, text #4d4a42. COLORREF is 0x00BBGGRR. Win11+; on Win10 the
+        // attributes are simply ignored and the bar stays default light.
+        {
+            use windows::Win32::Graphics::Dwm::{
+                DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR,
+            };
+            let caption: u32 = 0x00fbfcfc;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_CAPTION_COLOR,
+                &caption as *const u32 as *const core::ffi::c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
+            let text: u32 = 0x00424a4d;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_TEXT_COLOR,
+                &text as *const u32 as *const core::ffi::c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
+        }
 
         let (controller, webview) = init_webview(hwnd)?;
         controller.SetIsVisible(true).map_err(|e| e.to_string())?;
