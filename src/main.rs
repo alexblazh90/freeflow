@@ -9,7 +9,7 @@ mod foreground;
 mod hotkey;
 mod insert;
 mod island;
-mod island_web;
+mod island_render;
 mod llm;
 mod panel;
 mod snippets;
