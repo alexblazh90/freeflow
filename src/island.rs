@@ -175,13 +175,20 @@ fn frame(hwnd: HWND) {
         let recording = st == HOLD || st == TOGGLE;
         approach(&mut a.wave, if recording { 1.0 } else { 0.0 }, k);
         let lvl = if recording { crate::audio::current_level() } else { 0.0 };
-        approach(&mut a.level, lvl, 0.4);
+        // fast attack / slower release so the wave jumps with speech and
+        // settles gently in pauses
+        let lk = if lvl > a.level { 0.55 } else { 0.22 };
+        approach(&mut a.level, lvl, lk);
 
         // waveform: Wispr's 10 bars — 2px wide, 2px gap, base 2px, scaleY =
         // audio-scale × center-bulge × keyframe; stagger 0.1s (2nd half wraps).
         let mut bars = [0.0f32; 10];
         if a.wave > 0.02 {
-            let audio = (a.level * 14.0).max(1.0);
+            // Normalise speech peaks (~0.1..0.8) to 0..1, then a soft power
+            // curve so quiet speech still visibly moves the bars; ×8 lets a
+            // loud center bar reach the pill's full inner height.
+            let v = (a.level * 3.0).min(1.0);
+            let audio = 1.0 + v.powf(0.6) * 8.0;
             for (c, b) in bars.iter_mut().enumerate() {
                 let m = (4.5 - c as f32).abs();
                 let hs = (1.0 - m * m / 48.0).max(0.0);
