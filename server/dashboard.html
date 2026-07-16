@@ -489,8 +489,10 @@ function finalizeCap(){
     const gm=[...new Set(mods.map(m=>GENERIC[m.token]))].sort((a,b)=>MODORDER.indexOf(a)-MODORDER.indexOf(b));
     if(!gm.length && !main.standalone) err='Нужен модификатор — или клавиша вроде F9 / CapsLock.';
     else combo=[...gm, main.token];
-  } else if(mods.length===1) combo=[mods[0].token];
-  else err='Нажми клавишу.';
+  } else if(mods.length>=1){
+    const modOrder=['LeftCtrl','RightCtrl','LeftAlt','RightAlt','LeftShift','RightShift','Win'];
+    combo=[...new Set(mods.map(m=>m.token))].sort((a,b)=>modOrder.indexOf(a)-modOrder.indexOf(b));
+  } else err='Нажми клавишу.';
   if(!err && combo.length>3) err='Не больше 3 клавиш.';
   const slot=capSlot; stopCap();
   if(err){ toast(err); renderScRows(); return; }

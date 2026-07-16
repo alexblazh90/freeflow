@@ -60,6 +60,7 @@ const FRAME_H: i32 = 44;
 const TIMER_MS: u32 = 16;
 const ERROR_TICKS: u32 = 2000 / TIMER_MS;
 const DRAG_SLOP: i32 = 4; // px of movement before a press becomes a drag
+const REASSERT_TICKS: u32 = 30; // ~480ms — re-clamp + re-topmost cadence
 
 pub fn set_state(s: u8) {
     if s == ERROR {
@@ -309,6 +310,34 @@ fn save_pos(x: i32, y: i32) {
     let _ = std::fs::write(pos_file(), format!("{x} {y}"));
 }
 
+/// Re-clamp inside the current work area and re-assert HWND_TOPMOST. The
+/// taskbar can finish claiming its screen space a couple of seconds after
+/// login/launch — a window positioned before that (from a stale saved
+/// position or a work area that didn't yet exclude the taskbar) ends up
+/// overlapped and stuck below it in z-order, since WS_EX_TOPMOST is only
+/// asserted once at creation.
+fn reassert_topmost(hwnd: HWND) {
+    unsafe {
+        let mut wa = RECT::default();
+        let _ = SystemParametersInfoW(
+            SPI_GETWORKAREA,
+            0,
+            Some(&mut wa as *mut RECT as *mut c_void),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
+        let mut rc = RECT::default();
+        let _ = GetWindowRect(hwnd, &mut rc);
+        let w = rc.right - rc.left;
+        let h = rc.bottom - rc.top;
+        let x = rc.left.clamp(wa.left, (wa.right - w).max(wa.left));
+        let y = rc.top.clamp(wa.top, (wa.bottom - h).max(wa.top));
+        if x != rc.left || y != rc.top {
+            save_pos(x, y);
+        }
+        let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+
 pub fn create() {
     // "Show Flow Bar at all times" off → don't create the window at all.
     if !crate::config::load().show_island {
@@ -466,6 +495,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 && t.wrapping_sub(ERROR_AT.load(Ordering::Relaxed)) > ERROR_TICKS
             {
                 STATE.store(READY, Ordering::Relaxed);
+            }
+            if t % REASSERT_TICKS == 0 && !DRAGGING.load(Ordering::Relaxed) {
+                reassert_topmost(hwnd);
             }
             frame(hwnd);
             LRESULT(0)
