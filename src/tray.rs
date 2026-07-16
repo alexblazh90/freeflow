@@ -198,16 +198,9 @@ fn root_dir() -> Option<PathBuf> {
 }
 
 fn open_panel() {
-    let Some(root) = root_dir() else { return };
-    let vbs = root.join("open-panel.vbs");
-    if vbs.exists() {
-        let _ = Command::new("wscript").arg(vbs).spawn();
-    } else {
-        // Fallback: open the dashboard URL in the default browser.
-        let _ = Command::new("cmd")
-            .args(["/c", "start", "", "http://127.0.0.1:8123/"])
-            .spawn();
-    }
+    // Native app window (WebView2) — no browser. Falls back to the browser
+    // launcher internally if the window can't be created.
+    crate::panel::open();
 }
 
 /// Kill this instance and relaunch — same flow the dashboard's Restart uses.

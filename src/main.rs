@@ -11,6 +11,7 @@ mod insert;
 mod island;
 mod island_web;
 mod llm;
+mod panel;
 mod snippets;
 mod sound;
 mod tray;

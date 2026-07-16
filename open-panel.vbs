@@ -5,8 +5,11 @@ Set fso = CreateObject("Scripting.FileSystemObject")
 root = fso.GetParentFolderName(WScript.ScriptFullName)
 
 If Not ServerUp() Then
-  sh.Run "cmd /c cd /d """ & root & "\server"" && set FF_WHISPER_MODEL=turbo&& " & _
-         "python -m uvicorn whisper_server:app --host 127.0.0.1 --port 8123 --log-level warning", 0, False
+  Dim venvPy, pyExe
+  venvPy = root & "\server\.venv\Scripts\python.exe"
+  If fso.FileExists(venvPy) Then pyExe = """" & venvPy & """" Else pyExe = "python"
+  sh.Run "cmd /c cd /d """ & root & "\server"" && " & pyExe & _
+         " -m uvicorn whisper_server:app --host 127.0.0.1 --port 8123 --log-level warning", 0, False
   Dim i
   For i = 1 To 40
     If ServerUp() Then Exit For
