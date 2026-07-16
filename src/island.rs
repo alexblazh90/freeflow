@@ -15,6 +15,9 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, Ordering};
 
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromRect, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -203,28 +206,33 @@ fn frame(hwnd: HWND) {
             // toggle mode makes room for ✕ (left) and stop (right); the wave
             // sits centered between them.
             if st == TOGGLE {
-                let cancel_cx = cx + (-BAR - 11.5) * scale; // ≈ -36.5 logical from center
-                let stop_cx = cx + (42.0) * scale;
+                // symmetric inside the 103px capsule; must match handle_click
+                let cancel_cx = cx - 36.5 * scale;
+                let stop_cx = cx + 36.5 * scale;
+                // Wispr look: gray circle with a dark ✕, red circle with a dark
+                // stop square.
                 buttons.push(Button {
                     cx: cancel_cx,
                     cy,
                     r: 9.0 * scale,
-                    bg: [0.302, 0.290, 0.259, a.content], // sand-950 #4d4a42
+                    bg: [0.62, 0.61, 0.59, a.content],
                     icon: Icon::Cross,
-                    icon_color: [0.988, 0.988, 0.984, a.content],
+                    icon_color: [0.08, 0.08, 0.08, a.content],
                 });
                 buttons.push(Button {
                     cx: stop_cx,
                     cy,
                     r: 9.5 * scale,
-                    bg: [0.302, 0.290, 0.259, a.content],
+                    bg: [0.937, 0.298, 0.235, a.content], // #ef4c3c
                     icon: Icon::Stop,
-                    icon_color: [1.0, 1.0, 1.0, a.content],
+                    icon_color: [0.06, 0.06, 0.06, a.content],
                 });
             }
+            // Baseline 2.5 keeps the idle wave visibly animated (1.0 collapsed
+            // the bars into a dotted line between words); voice adds on top.
             let audio = {
                 let v = (a.level * 3.0).min(1.0);
-                1.0 + v.powf(0.6) * 8.0
+                2.5 + v.powf(0.6) * 6.5
             };
             for (c, b) in bars.iter_mut().enumerate() {
                 let m = (4.5 - c as f32).abs();
@@ -237,7 +245,7 @@ fn frame(hwnd: HWND) {
         }
         // bar fill: dim when quiet, bright white on voice
         let voice = (a.level * 4.0).min(1.0);
-        let bar_alpha = (0.4 + 0.6 * voice) * a.content;
+        let bar_alpha = (0.6 + 0.4 * voice) * a.content;
 
         // ── mic icon (ready) ──
         let mic = if ready_hover { Some((cx, cy, scale)) } else { None };
@@ -298,12 +306,40 @@ fn pos_file() -> std::path::PathBuf {
     crate::config::config_dir().join("island.pos")
 }
 
-fn load_pos(wa: &RECT, w: i32, h: i32) -> Option<(i32, i32)> {
+/// Work area of the monitor nearest to `rc` — NOT just the primary one, so a
+/// position on a second monitor (including negative coords) survives clamping.
+fn work_area_near(rc: &RECT) -> RECT {
+    unsafe {
+        let mon = MonitorFromRect(rc, MONITOR_DEFAULTTONEAREST);
+        let mut mi =
+            MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if GetMonitorInfoW(mon, &mut mi).as_bool() {
+            return mi.rcWork;
+        }
+    }
+    let mut wa = RECT::default();
+    unsafe {
+        let _ = SystemParametersInfoW(
+            SPI_GETWORKAREA,
+            0,
+            Some(&mut wa as *mut RECT as *mut c_void),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
+    }
+    wa
+}
+
+fn load_pos(w: i32, h: i32) -> Option<(i32, i32)> {
     let text = std::fs::read_to_string(pos_file()).ok()?;
     let mut it = text.split_whitespace();
     let x: i32 = it.next()?.parse().ok()?;
     let y: i32 = it.next()?.parse().ok()?;
-    Some((x.clamp(wa.left, wa.right - w), y.clamp(wa.top, wa.bottom - h)))
+    let rc = RECT { left: x, top: y, right: x + w, bottom: y + h };
+    let wa = work_area_near(&rc);
+    Some((
+        x.clamp(wa.left, (wa.right - w).max(wa.left)),
+        y.clamp(wa.top, (wa.bottom - h).max(wa.top)),
+    ))
 }
 
 fn save_pos(x: i32, y: i32) {
@@ -318,15 +354,11 @@ fn save_pos(x: i32, y: i32) {
 /// asserted once at creation.
 fn reassert_topmost(hwnd: HWND) {
     unsafe {
-        let mut wa = RECT::default();
-        let _ = SystemParametersInfoW(
-            SPI_GETWORKAREA,
-            0,
-            Some(&mut wa as *mut RECT as *mut c_void),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        );
         let mut rc = RECT::default();
         let _ = GetWindowRect(hwnd, &mut rc);
+        // Clamp within the monitor the island is actually on (multi-monitor:
+        // clamping to the primary work area would yank it off a second screen).
+        let wa = work_area_near(&rc);
         let w = rc.right - rc.left;
         let h = rc.bottom - rc.top;
         let x = rc.left.clamp(wa.left, (wa.right - w).max(wa.left));
@@ -363,7 +395,7 @@ pub fn create() {
             Some(&mut wa as *mut RECT as *mut c_void),
             SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
         );
-        let (x, y) = load_pos(&wa, FRAME_W, FRAME_H).unwrap_or_else(|| {
+        let (x, y) = load_pos(FRAME_W, FRAME_H).unwrap_or_else(|| {
             (wa.left + (wa.right - wa.left) / 2 - FRAME_W / 2, wa.bottom - FRAME_H - 4)
         });
 
@@ -404,10 +436,10 @@ fn handle_click(lx: f32, ly: f32) {
         return;
     }
     if st == TOGGLE {
-        // ✕ at ≈ -36.5, stop at ≈ +42 (logical), r≈9-10
+        // ✕ at -36.5, stop at +36.5 (logical), r≈9-10
         if (lx + 36.5).hypot(ly) <= 11.0 {
             crate::hotkey::island_cancel();
-        } else if (lx - 42.0).hypot(ly) <= 11.0 {
+        } else if (lx - 36.5).hypot(ly) <= 11.0 {
             crate::hotkey::island_stop();
         }
     }
