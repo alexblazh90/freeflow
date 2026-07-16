@@ -3,11 +3,16 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
+    /// Legacy single hotkey + mode (kept for migration; superseded by `shortcuts`).
     #[serde(default = "d_hotkey")]
     pub hotkey: String,
     /// "hold" (record while held) or "toggle" (press to start, press again to stop).
     #[serde(default = "d_mode")]
     pub record_mode: String,
+    /// Wispr-style separate shortcuts: push-to-talk (hold) and hands-free (toggle),
+    /// each independently bindable. Empty string = unbound.
+    #[serde(default)]
+    pub shortcuts: Shortcuts,
     #[serde(default = "d_lang")]
     pub language: String,
     #[serde(default)]
@@ -63,6 +68,16 @@ pub struct Llm {
     pub api_key: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Shortcuts {
+    /// Hold-to-talk combo (record while held). Empty = unbound.
+    #[serde(default)]
+    pub push_to_talk: String,
+    /// Hands-free combo (press to start, press again to stop). Empty = unbound.
+    #[serde(default)]
+    pub hands_free: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Snippet {
     pub trigger: String,
@@ -83,6 +98,27 @@ pub struct AppRule {
 }
 
 impl Config {
+    /// Effective key bindings as (combo, is_toggle). Uses `shortcuts` when set,
+    /// else migrates from the legacy single `hotkey` + `record_mode`.
+    pub fn bindings(&self) -> Vec<(String, bool)> {
+        let ptt = self.shortcuts.push_to_talk.trim();
+        let hf = self.shortcuts.hands_free.trim();
+        if !ptt.is_empty() || !hf.is_empty() {
+            let mut v = Vec::new();
+            if !ptt.is_empty() {
+                v.push((ptt.to_string(), false));
+            }
+            if !hf.is_empty() {
+                v.push((hf.to_string(), true));
+            }
+            v
+        } else if !self.hotkey.trim().is_empty() {
+            vec![(self.hotkey.trim().to_string(), self.record_mode == "toggle")]
+        } else {
+            Vec::new()
+        }
+    }
+
     /// First app-rule whose `process_match` is a substring of `app` (both lowercased).
     pub fn rule_for<'a>(&'a self, app: &str) -> Option<&'a AppRule> {
         let app = app.to_lowercase();
@@ -132,6 +168,7 @@ impl Default for Config {
             hotkey: d_hotkey(),
             record_mode: d_mode(),
             language: d_lang(),
+            shortcuts: Shortcuts::default(),
             asr: Endpoint::default(),
             llm: Llm::default(),
             insert: Insert::default(),

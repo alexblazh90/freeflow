@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::Mutex;
 
@@ -30,16 +30,24 @@ const VK_ESCAPE: u32 = 0x1B;
 // its virtual-key codes (so "Ctrl" matches left OR right control).
 type Req = Vec<u32>;
 
+/// One installed shortcut: its key requirements, whether it's a toggle
+/// (press-to-start/stop) or hold, and whether its chord is currently down.
+struct Binding {
+    reqs: Vec<Req>,
+    toggle: bool,
+    active: bool,
+}
+
 static SENDER: Mutex<Option<Sender<Cmd>>> = Mutex::new(None);
-static HOTKEY: Mutex<Vec<Req>> = Mutex::new(Vec::new());
+static BINDINGS: Mutex<Vec<Binding>> = Mutex::new(Vec::new());
 static PRESSED: Mutex<Option<HashSet<u32>>> = Mutex::new(None);
-static MODE: AtomicU8 = AtomicU8::new(0); // 0 = hold, 1 = toggle
-static COMBO_ACTIVE: AtomicBool = AtomicBool::new(false);
-static RECORDING: AtomicBool = AtomicBool::new(false);
 static ACTIVE_REC: AtomicBool = AtomicBool::new(false); // a recording is in flight
+// Which binding owns the in-flight recording: index into BINDINGS, -1 = none,
+// -2 = started from the island (a click), not a binding.
+static OWNER: AtomicI32 = AtomicI32::new(-1);
 static PAUSED: AtomicBool = AtomicBool::new(false);
-// After an Esc-cancel, ignore the still-held chord until it's fully released,
-// otherwise the next key event would re-arm recording.
+// After an Esc-cancel / island-stop, ignore still-held chords until they're
+// fully released, otherwise the next key event would re-arm recording.
 static SUPPRESS_UNTIL_RELEASE: AtomicBool = AtomicBool::new(false);
 
 /// Flip the global pause. Returns the new paused state. While paused the hotkey
@@ -58,7 +66,7 @@ pub fn island_start() {
     if PAUSED.load(Ordering::Relaxed) || ACTIVE_REC.load(Ordering::SeqCst) {
         return;
     }
-    RECORDING.store(true, Ordering::SeqCst);
+    OWNER.store(-2, Ordering::SeqCst);
     ACTIVE_REC.store(true, Ordering::SeqCst);
     emit(Cmd::Begin(Mode::Toggle));
 }
@@ -68,8 +76,8 @@ pub fn island_stop() {
     if !ACTIVE_REC.swap(false, Ordering::SeqCst) {
         return;
     }
-    RECORDING.store(false, Ordering::SeqCst);
-    // If the physical chord is still held, don't let its release re-fire.
+    OWNER.store(-1, Ordering::SeqCst);
+    // If a physical chord is still held, don't let its release re-fire.
     SUPPRESS_UNTIL_RELEASE.store(true, Ordering::SeqCst);
     emit(Cmd::End);
 }
@@ -79,7 +87,7 @@ pub fn island_cancel() {
     if !ACTIVE_REC.swap(false, Ordering::SeqCst) {
         return;
     }
-    RECORDING.store(false, Ordering::SeqCst);
+    OWNER.store(-1, Ordering::SeqCst);
     SUPPRESS_UNTIL_RELEASE.store(true, Ordering::SeqCst);
     emit(Cmd::Cancel);
 }
@@ -142,8 +150,7 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         // reach the focused app. Only fires while actually recording.
         if is_down && vk == VK_ESCAPE && ACTIVE_REC.load(Ordering::SeqCst) {
             ACTIVE_REC.store(false, Ordering::SeqCst);
-            COMBO_ACTIVE.store(false, Ordering::SeqCst);
-            RECORDING.store(false, Ordering::SeqCst);
+            OWNER.store(-1, Ordering::SeqCst);
             SUPPRESS_UNTIL_RELEASE.store(true, Ordering::SeqCst);
             emit(Cmd::Cancel);
             return LRESULT(1);
@@ -153,44 +160,57 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
             return CallNextHookEx(HHOOK(std::ptr::null_mut()), code, wparam, lparam);
         }
         if is_down || is_up {
-            let active = {
-                let mut pg = PRESSED.lock().unwrap();
-                let pressed = pg.get_or_insert_with(HashSet::new);
-                if is_down {
-                    pressed.insert(vk);
-                } else {
-                    pressed.remove(&vk);
-                }
-                let hk = HOTKEY.lock().unwrap();
-                satisfied(&hk, pressed)
-            };
-            // Post-cancel: swallow the still-held chord until it's released.
+            let mut pg = PRESSED.lock().unwrap();
+            let pressed = pg.get_or_insert_with(HashSet::new);
+            if is_down {
+                pressed.insert(vk);
+            } else {
+                pressed.remove(&vk);
+            }
+            let mut bindings = BINDINGS.lock().unwrap();
+
+            // Post-cancel: swallow still-held chords until all are released.
             if SUPPRESS_UNTIL_RELEASE.load(Ordering::SeqCst) {
-                if !active {
+                let mut any = false;
+                for b in bindings.iter_mut() {
+                    b.active = satisfied(&b.reqs, pressed);
+                    any |= b.active;
+                }
+                if !any {
                     SUPPRESS_UNTIL_RELEASE.store(false, Ordering::SeqCst);
                 }
-                COMBO_ACTIVE.store(active, Ordering::SeqCst);
                 return CallNextHookEx(HHOOK(std::ptr::null_mut()), code, wparam, lparam);
             }
-            let prev = COMBO_ACTIVE.swap(active, Ordering::SeqCst);
-            let toggle = MODE.load(Ordering::Relaxed) == 1;
-            if active && !prev {
-                if toggle {
-                    // flip recording on each chord press
-                    if RECORDING.fetch_xor(true, Ordering::SeqCst) {
-                        ACTIVE_REC.store(false, Ordering::SeqCst);
-                        emit(Cmd::End);
-                    } else {
+
+            for i in 0..bindings.len() {
+                let sat = satisfied(&bindings[i].reqs, pressed);
+                let prev = bindings[i].active;
+                bindings[i].active = sat;
+                if sat && !prev {
+                    // rising edge
+                    if !ACTIVE_REC.load(Ordering::SeqCst) {
+                        OWNER.store(i as i32, Ordering::SeqCst);
                         ACTIVE_REC.store(true, Ordering::SeqCst);
-                        emit(Cmd::Begin(Mode::Toggle));
+                        let mode = if bindings[i].toggle { Mode::Toggle } else { Mode::Hold };
+                        emit(Cmd::Begin(mode));
+                    } else if OWNER.load(Ordering::SeqCst) == i as i32 && bindings[i].toggle {
+                        // second press of the owning toggle → stop
+                        ACTIVE_REC.store(false, Ordering::SeqCst);
+                        OWNER.store(-1, Ordering::SeqCst);
+                        emit(Cmd::End);
                     }
-                } else {
-                    ACTIVE_REC.store(true, Ordering::SeqCst);
-                    emit(Cmd::Begin(Mode::Hold));
+                    // else another binding owns the recording → ignore
+                } else if !sat && prev {
+                    // falling edge: only a hold binding stops on release
+                    if OWNER.load(Ordering::SeqCst) == i as i32
+                        && !bindings[i].toggle
+                        && ACTIVE_REC.load(Ordering::SeqCst)
+                    {
+                        ACTIVE_REC.store(false, Ordering::SeqCst);
+                        OWNER.store(-1, Ordering::SeqCst);
+                        emit(Cmd::End);
+                    }
                 }
-            } else if !active && prev && !toggle {
-                ACTIVE_REC.store(false, Ordering::SeqCst);
-                emit(Cmd::End);
             }
         }
     }
@@ -205,12 +225,18 @@ fn emit(cmd: Cmd) {
     }
 }
 
-/// Install the low-level keyboard hook. Must be called on the thread that runs
-/// the message loop.
-pub fn install(hotkey: &str, mode: Mode, tx: Sender<Cmd>) -> windows::core::Result<HHOOK> {
-    *HOTKEY.lock().unwrap() = parse_hotkey(hotkey);
+/// Install the low-level keyboard hook with a set of bindings, each `(combo,
+/// is_toggle)`. Must be called on the thread that runs the message loop.
+pub fn install(bindings: &[(String, bool)], tx: Sender<Cmd>) -> windows::core::Result<HHOOK> {
+    let mut v = Vec::new();
+    for (combo, toggle) in bindings {
+        let reqs = parse_hotkey(combo);
+        if !reqs.is_empty() {
+            v.push(Binding { reqs, toggle: *toggle, active: false });
+        }
+    }
+    *BINDINGS.lock().unwrap() = v;
     *PRESSED.lock().unwrap() = Some(HashSet::new());
-    MODE.store(if mode == Mode::Toggle { 1 } else { 0 }, Ordering::SeqCst);
     *SENDER.lock().unwrap() = Some(tx);
     unsafe {
         let hmod = GetModuleHandleW(None)?;

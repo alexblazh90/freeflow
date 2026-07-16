@@ -59,22 +59,26 @@ fn main() {
         return;
     }
     let cfg = config::load();
-    let mode = if cfg.record_mode == "toggle" { Mode::Toggle } else { Mode::Hold };
+    let bindings = cfg.bindings();
 
     let (tx, rx) = mpsc::channel::<Cmd>();
 
     // Worker: everything heavy runs here, off the hook thread.
     thread::spawn(move || worker(rx));
 
-    let _hook = match hotkey::install(&cfg.hotkey, mode, tx) {
+    let _hook = match hotkey::install(&bindings, tx) {
         Ok(h) => h,
         Err(e) => {
             log::error!("failed to install keyboard hook: {e}");
             return;
         }
     };
-    let mode_ru = if mode == Mode::Toggle { "переключатель" } else { "зажатие" };
-    log::info!("FreeFlow запущен. Клавиша: {} ({mode_ru})", cfg.hotkey);
+    let desc = bindings
+        .iter()
+        .map(|(k, t)| format!("{k} ({})", if *t { "переключатель" } else { "зажатие" }))
+        .collect::<Vec<_>>()
+        .join(", ");
+    log::info!("FreeFlow запущен. Клавиши: {desc}");
 
     // Make sure the transcription server is up, without blocking startup.
     {
