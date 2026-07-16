@@ -176,8 +176,10 @@ unsafe fn size_web(hwnd: HWND, state: u8) {
     let cx = (rc.left + rc.right) / 2;
     let cy = (rc.top + rc.bottom) / 2;
     let _ = SetWindowPos(hwnd, HWND_TOPMOST, cx - w / 2, cy - h / 2, w, h, SWP_NOACTIVATE);
-    let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, h, h);
-    let _ = SetWindowRgn(hwnd, rgn, true);
+    // No window region clip in web mode: the WebView2 background is transparent
+    // and the CSS pill draws its own anti-aliased rounded corners. A region clip
+    // would give jagged, aliased edges. The corners of the rect stay transparent.
+    let _ = SetWindowRgn(hwnd, None, true);
     island_web::resize(hwnd);
 }
 
