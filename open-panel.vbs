@@ -5,9 +5,8 @@ Set fso = CreateObject("Scripting.FileSystemObject")
 root = fso.GetParentFolderName(WScript.ScriptFullName)
 
 If Not ServerUp() Then
-  Dim venvPy, pyExe
-  venvPy = root & "\server\.venv\Scripts\python.exe"
-  If fso.FileExists(venvPy) Then pyExe = """" & venvPy & """" Else pyExe = "python"
+  Dim pyExe
+  pyExe = PickPython()
   sh.Run "cmd /c cd /d """ & root & "\server"" && " & pyExe & _
          " -m uvicorn whisper_server:app --host 127.0.0.1 --port 8123 --log-level warning", 0, False
   Dim i
@@ -32,6 +31,18 @@ Function ServerUp()
   http.Send
   ServerUp = (Err.Number = 0) And (http.Status = 200)
   On Error GoTo 0
+End Function
+
+Function PickPython()
+  Dim c, arr
+  arr = Array(root & "\server\python\python.exe", root & "\server\.venv\Scripts\python.exe")
+  For Each c In arr
+    If fso.FileExists(c) Then
+      PickPython = """" & c & """"
+      Exit Function
+    End If
+  Next
+  PickPython = "python"
 End Function
 
 Function FindBrowser()

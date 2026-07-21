@@ -1,6 +1,12 @@
 /target
 /server/.venv
+/server/python
 /server/__pycache__
+/server/requirements.active.txt
+/models
+/installer/target
+/installer/payload.zip
+/dist/FreeFlow-Setup.exe
 *.log
 *.pyc
 /scratchpad

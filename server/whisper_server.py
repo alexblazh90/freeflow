@@ -13,6 +13,13 @@ import os
 import site
 import tempfile
 
+# --- keep model weights inside the install folder when the installer made one,
+# so the whole app is one self-contained directory (dev checkouts use the
+# default per-user cache) ---
+_models = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "models")
+if os.path.isdir(_models):
+    os.environ.setdefault("HF_HOME", _models)
+
 # --- make bundled NVIDIA cuDNN/cuBLAS DLLs discoverable (Windows GPU) ---
 for _root in site.getsitepackages() + [site.getusersitepackages()]:
     for _sub in ("nvidia/cudnn/bin", "nvidia/cublas/bin"):
@@ -29,8 +36,13 @@ from fastapi.responses import JSONResponse, PlainTextResponse  # noqa: E402
 
 def pick_model() -> tuple[str, str]:
     """(model, device). FF_WHISPER_MODEL overrides; else auto by hardware:
-    CUDA → large-v3-turbo, CPU-only → small."""
-    has_cuda = ctranslate2.get_cuda_device_count() > 0
+    CUDA → large-v3-turbo, CPU-only → small. FF_FORCE_CPU (or the cpu.flag file
+    the installer drops when it did not install the NVIDIA runtime) pins it to
+    the CPU."""
+    forced_cpu = bool(os.environ.get("FF_FORCE_CPU")) or os.path.exists(
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "cpu.flag")
+    )
+    has_cuda = ctranslate2.get_cuda_device_count() > 0 and not forced_cpu
     device = "cuda" if has_cuda else "cpu"
     env = os.environ.get("FF_WHISPER_MODEL", "").strip()
     if env:
@@ -53,9 +65,28 @@ try:
     STATUS["state"] = "ready"
     print("[freeflow-whisper] model ready", flush=True)
 except Exception as e:  # noqa: BLE001
-    STATUS["state"] = "error"
-    STATUS["error"] = str(e)
-    print(f"[freeflow-whisper] MODEL LOAD FAILED: {e}", flush=True)
+    # GPU path can fail on a machine without the NVIDIA runtime (or with a
+    # broken driver) — fall back to the CPU instead of leaving FreeFlow dead.
+    if DEVICE == "cuda":
+        print(f"[freeflow-whisper] GPU failed ({e}) — falling back to CPU", flush=True)
+        try:
+            MODEL_NAME = os.environ.get("FF_WHISPER_MODEL", "").strip() or "small"
+            DEVICE, COMPUTE_TYPE = "cpu", "int8"
+            STATUS.update(model=MODEL_NAME, device=DEVICE)
+            MODEL = WhisperModel(MODEL_NAME, device=DEVICE, compute_type=COMPUTE_TYPE)
+            import numpy as np
+            segs, _ = MODEL.transcribe(np.zeros(16000, dtype=np.float32), language="ru", beam_size=1)
+            list(segs)
+            STATUS["state"] = "ready"
+            print("[freeflow-whisper] model ready (CPU)", flush=True)
+        except Exception as e2:  # noqa: BLE001
+            STATUS["state"] = "error"
+            STATUS["error"] = str(e2)
+            print(f"[freeflow-whisper] MODEL LOAD FAILED: {e2}", flush=True)
+    else:
+        STATUS["state"] = "error"
+        STATUS["error"] = str(e)
+        print(f"[freeflow-whisper] MODEL LOAD FAILED: {e}", flush=True)
 
 app = FastAPI(title="FreeFlow Whisper")
 

@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Установка FreeFlow</title>
+<style>
+  /* Same design language as the dashboard (Wispr hub palette, Manrope). */
+  @font-face{font-family:'Manrope';src:url('__FONT__') format('truetype-variations');font-weight:300 800;font-display:block}
+  :root{
+    --bg:#fcfcfb; --surface:#faf9f7; --surface2:#f4f2ec; --hover:#f0eee7;
+    --border:#eeebe3; --border-strong:#e3dfd4;
+    --text:#3a382f; --text2:#736e62; --muted:#a39d8e;
+    --accent:#8a52b5; --accent-hover:#75439d; --on-accent:#fff; --accent-soft:rgba(138,82,181,.12);
+    --danger:#c0392b; --ok:#1e874b;
+    --shadow-sm:0 1px 2px rgba(0,0,0,.04);
+    --radius:12px;
+  }
+  @media (prefers-color-scheme:dark){:root{
+    --bg:#161615; --surface:#1f1f1e; --surface2:#292928; --hover:#2e2e2c;
+    --border:#33322f; --border-strong:#464544;
+    --text:#ededea; --text2:#b3b2ad; --muted:#8f8d87;
+    --accent:#b98fd6; --accent-hover:#c9a4e6; --on-accent:#1a1a1a; --accent-soft:rgba(185,143,214,.16);
+    --danger:#f87171; --ok:#34d399;
+    --shadow-sm:0 1px 2px rgba(0,0,0,.3);
+  }}
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;font-family:'Manrope','Segoe UI',system-ui,sans-serif;background:var(--bg);color:var(--text);
+       font-size:14px;-webkit-font-smoothing:antialiased;overflow:hidden;user-select:none}
+  .wrap{height:100%;display:flex;flex-direction:column;padding:34px 38px 26px}
+
+  .brand{display:flex;align-items:center;gap:11px;font-weight:800;font-size:19px;letter-spacing:-.02em}
+  .brand .dot{width:12px;height:12px;border-radius:50%;background:var(--accent);flex:none}
+  h1{font-size:25px;font-weight:800;letter-spacing:-.025em;margin:26px 0 6px}
+  .sub{color:var(--text2);font-size:14px;margin:0 0 22px;line-height:1.5}
+
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);
+        padding:4px 18px;box-shadow:var(--shadow-sm)}
+  .row{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:13px 0;border-bottom:1px solid var(--border)}
+  .row:last-child{border-bottom:none}
+  .row .k{color:var(--text2);font-size:13.5px}
+  .row .v{font-weight:600;font-size:13.5px;text-align:right;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .row .v.ok{color:var(--ok)}
+
+  .foot{margin-top:auto;display:flex;align-items:center;gap:14px;padding-top:22px}
+  .foot .hint{color:var(--muted);font-size:12.5px;line-height:1.45;flex:1}
+  button{font:inherit;font-weight:700;background:var(--accent);border:1px solid var(--accent);color:var(--on-accent);
+         padding:11px 26px;border-radius:10px;cursor:pointer;font-size:14px;transition:.12s;flex:none}
+  button:hover:not(:disabled){background:var(--accent-hover);border-color:var(--accent-hover)}
+  button:disabled{opacity:.45;cursor:default}
+  button.ghost{background:none;border-color:var(--border-strong);color:var(--text2);font-weight:600;padding:11px 18px}
+  button.ghost:hover:not(:disabled){background:var(--hover);color:var(--text)}
+
+  /* ── steps ── */
+  .steps{display:flex;flex-direction:column;gap:2px;margin:4px 0 0}
+  .step{display:flex;align-items:center;gap:13px;padding:11px 2px;color:var(--muted);font-size:14px;transition:color .2s}
+  .step .mark{width:19px;height:19px;border-radius:50%;border:2px solid var(--border-strong);flex:none;
+               display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:800;transition:.2s}
+  .step.run{color:var(--text);font-weight:600}
+  .step.run .mark{border-color:var(--accent);animation:pulse 1.4s ease-in-out infinite}
+  .step.done{color:var(--text2)}
+  .step.done .mark{border-color:var(--ok);background:var(--ok);color:#fff}
+  .step.fail .mark{border-color:var(--danger);background:var(--danger);color:#fff}
+  .step.fail{color:var(--danger);font-weight:600}
+  .step .note{margin-left:auto;font-size:12.5px;color:var(--muted);font-weight:500;max-width:52%;
+              overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  @keyframes pulse{0%,100%{box-shadow:0 0 0 0 var(--accent-soft)}50%{box-shadow:0 0 0 6px var(--accent-soft)}}
+
+  .bar{height:6px;background:var(--surface2);border-radius:99px;overflow:hidden;margin:18px 0 10px}
+  .bar i{display:block;height:100%;width:0;background:var(--accent);border-radius:99px;transition:width .45s ease}
+  .bar.idle i{width:35%;animation:slide 1.5s ease-in-out infinite}
+  @keyframes slide{0%{margin-left:-35%}100%{margin-left:100%}}
+
+  .log{margin-top:6px;background:var(--surface2);border:1px solid var(--border);border-radius:10px;
+       padding:11px 13px;height:118px;overflow:auto;font-family:Consolas,ui-monospace,monospace;
+       font-size:11.5px;line-height:1.55;color:var(--text2);white-space:pre-wrap;word-break:break-all;user-select:text}
+  .log:empty{display:none}
+  details{margin-top:14px}
+  summary{cursor:pointer;color:var(--muted);font-size:12.5px;font-weight:600;list-style:none;outline:none}
+  summary::-webkit-details-marker{display:none}
+  summary:hover{color:var(--text2)}
+  summary::before{content:'▸ ';font-size:10px}
+  details[open] summary::before{content:'▾ '}
+
+  .page{display:none;flex-direction:column;flex:1;min-height:0}
+  .page.on{display:flex}
+  .done-mark{width:54px;height:54px;border-radius:50%;background:var(--accent-soft);color:var(--accent);
+             display:flex;align-items:center;justify-content:center;font-size:26px;margin:6px 0 2px}
+  kbd{background:var(--surface2);border:1px solid var(--border-strong);border-bottom-width:2px;border-radius:6px;
+      padding:2px 7px;font:inherit;font-size:12.5px;font-weight:700}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- ── 1. welcome ── -->
+  <div class="page on" id="p-welcome">
+    <div class="brand"><span class="dot"></span>FreeFlow</div>
+    <h1 id="w-title">Установка FreeFlow</h1>
+    <p class="sub" id="w-sub">Надиктовка голосом прямо в любое окно. Распознавание идёт на этом компьютере — голос никуда не уходит.</p>
+    <div class="card">
+      <div class="row"><span class="k">Куда ставим</span><span class="v" id="w-dir">…</span></div>
+      <div class="row"><span class="k">Распознавание</span><span class="v" id="w-gpu">…</span></div>
+      <div class="row"><span class="k">Нужно скачать</span><span class="v" id="w-size">…</span></div>
+    </div>
+    <div class="foot">
+      <div class="hint">Установка не требует прав администратора и ничего не меняет в системе — всё живёт в одной папке.</div>
+      <button class="ghost" onclick="send('cancel')">Отмена</button>
+      <button id="btn-go" onclick="start()">Установить</button>
+    </div>
+  </div>
+
+  <!-- ── 2. progress ── -->
+  <div class="page" id="p-run">
+    <div class="brand"><span class="dot"></span>FreeFlow</div>
+    <h1 id="r-title">Устанавливаю</h1>
+    <p class="sub" id="r-sub">Это займёт несколько минут — качается распознавалка и языковая модель.</p>
+    <div class="steps" id="steps"></div>
+    <div class="bar" id="bar"><i></i></div>
+    <details id="det"><summary>Подробности</summary><div class="log" id="log"></div></details>
+    <div class="foot">
+      <div class="hint" id="r-hint">Можно свернуть окно — установка продолжится.</div>
+      <button class="ghost" id="btn-close" onclick="send('minimize')">Свернуть</button>
+    </div>
+  </div>
+
+  <!-- ── 3. done ── -->
+  <div class="page" id="p-done">
+    <div class="brand"><span class="dot"></span>FreeFlow</div>
+    <div class="done-mark" id="d-mark">✓</div>
+    <h1 id="d-title">Готово</h1>
+    <p class="sub" id="d-sub">FreeFlow запускается сам при входе в Windows. Зажми <kbd>правый Ctrl</kbd>, говори — отпусти, и текст вставится туда, где стоит курсор.</p>
+    <div class="card" id="d-card">
+      <div class="row"><span class="k">Папка</span><span class="v" id="d-dir">…</span></div>
+      <div class="row"><span class="k">Ярлыки</span><span class="v ok">Рабочий стол и автозапуск</span></div>
+    </div>
+    <details id="d-det"><summary>Подробности</summary><div class="log" id="d-log"></div></details>
+    <div class="foot">
+      <div class="hint">Панель управления — ярлык «FreeFlow — панель»: история, настройки, словарь.</div>
+      <button id="btn-launch" onclick="send('launch')">Запустить</button>
+    </div>
+  </div>
+
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const send = m => window.chrome.webview.postMessage(m);
+let steps = [];
+
+function page(name){ document.querySelectorAll('.page').forEach(p => p.classList.toggle('on', p.id === 'p-' + name)); }
+
+function start(){
+  $('btn-go').disabled = true;
+  send('install');
+}
+
+// Called from Rust.
+window.ff = {
+  init(info){
+    $('w-dir').textContent = info.dir;
+    $('w-gpu').textContent = info.gpu ? 'Видеокарта NVIDIA — быстро' : 'Процессор — медленнее';
+    $('w-size').textContent = info.download;
+    if (info.upgrade) {
+      $('w-title').textContent = 'Обновление FreeFlow';
+      $('w-sub').textContent = 'FreeFlow уже установлен. Обновлю файлы — история, настройки и словарь останутся на месте.';
+      $('btn-go').textContent = 'Обновить';
+    }
+    if (info.uninstall) {
+      $('w-title').textContent = 'Удаление FreeFlow';
+      $('w-sub').textContent = 'Удалю приложение и распознавалку. История надиктовок и настройки останутся — на случай, если поставишь снова.';
+      $('btn-go').textContent = 'Удалить';
+      $('w-size').parentElement.style.display = 'none';
+      $('w-gpu').parentElement.style.display = 'none';
+    }
+  },
+  steps(list){
+    steps = list;
+    $('steps').innerHTML = list.map((s, i) =>
+      `<div class="step" id="s${i}"><span class="mark"></span><span>${s}</span><span class="note" id="n${i}"></span></div>`).join('');
+    page('run');
+  },
+  step(i, state, note){
+    const el = $('s' + i); if (!el) return;
+    el.className = 'step ' + state;
+    if (state === 'done') el.querySelector('.mark').textContent = '✓';
+    if (state === 'fail') el.querySelector('.mark').textContent = '!';
+    if (note !== undefined) $('n' + i).textContent = note;
+    const done = steps.length ? document.querySelectorAll('.step.done').length : 0;
+    const pct = steps.length ? Math.round(done / steps.length * 100) : 0;
+    $('bar').classList.toggle('idle', pct < 100 && !!document.querySelector('.step.run'));
+    $('bar').querySelector('i').style.width = pct + '%';
+  },
+  log(line){
+    const box = $('log'); if (!box) return;
+    box.textContent += line + '\n';
+    box.scrollTop = box.scrollHeight;
+    const d = $('d-log'); if (d) d.textContent = box.textContent;
+  },
+  done(info){
+    $('d-dir').textContent = info.dir;
+    if (info.uninstalled) {
+      $('d-mark').textContent = '✓';
+      $('d-title').textContent = 'FreeFlow удалён';
+      $('d-sub').textContent = 'Приложение и распознавалка удалены. История надиктовок и настройки остались в профиле — если захочешь вернуться, они подхватятся.';
+      $('d-card').style.display = 'none';
+      $('btn-launch').textContent = 'Закрыть';
+      $('btn-launch').setAttribute('onclick', "send('cancel')");
+    }
+    page('done');
+  },
+  fail(msg){
+    $('r-title').textContent = 'Не получилось';
+    $('r-sub').textContent = msg;
+    $('r-sub').style.color = 'var(--danger)';
+    $('bar').classList.remove('idle');
+    $('det').open = true;
+    $('r-hint').textContent = 'Скопируй текст из подробностей и покажи — разберёмся.';
+    $('btn-close').textContent = 'Закрыть';
+    $('btn-close').setAttribute('onclick', "send('cancel')");
+  }
+};
+
+window.addEventListener('DOMContentLoaded', () => send('ready'));
+</script>
+</body>
+</html>
