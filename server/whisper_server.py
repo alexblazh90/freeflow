@@ -10,6 +10,7 @@ the DLL search path before importing the model — done first, below.
 """
 import glob
 import os
+import re
 import site
 import tempfile
 
@@ -101,6 +102,40 @@ def health():
     return {"ok": STATUS["state"] == "ready", **STATUS}
 
 
+# Whisper was trained on YouTube subtitles, so on silence or noise it emits the
+# boilerplate that ends those videos. Drop such segments outright.
+HALLUCINATIONS = {
+    "спасибо за просмотр",
+    "спасибо за внимание",
+    "спасибо что смотрите",
+    "спасибо за просмотр видео",
+    "всем спасибо за просмотр",
+    "подписывайтесь на канал",
+    "подписывайся на канал",
+    "ставьте лайки и подписывайтесь на канал",
+    "не забудьте подписаться",
+    "продолжение следует",
+    "до новых встреч",
+    "до встречи в следующем видео",
+    "субтитры сделал dimatorzok",
+    "субтитры создавал dimatorzok",
+    "субтитры делал dimatorzok",
+    "редактор субтитров а синецкая корректор а кулакова",
+    "корректор а кулакова",
+    "thank you for watching",
+    "thanks for watching",
+    "subtitles by the amara org community",
+    "please subscribe",
+    "you",
+}
+
+
+def is_hallucination(text: str) -> bool:
+    norm = re.sub(r"[^\w\s]", " ", text.lower().replace("ё", "е"))
+    norm = " ".join(norm.split())
+    return norm in HALLUCINATIONS
+
+
 @app.post("/v1/audio/transcriptions")
 async def transcribe(
     file: UploadFile = File(...),
@@ -121,9 +156,15 @@ async def transcribe(
             path,
             language=None if language in ("", "auto") else language,
             beam_size=1,
+            temperature=0,
+            # don't let an earlier segment prime the next one into subtitle-speak
+            condition_on_previous_text=False,
+            no_speech_threshold=0.6,
+            log_prob_threshold=-1.0,
             vad_filter=True,  # Silero VAD trims silence, curbs hallucinations
+            vad_parameters={"min_silence_duration_ms": 500},
         )
-        text = "".join(s.text for s in segments).strip()
+        text = "".join(s.text for s in segments if not is_hallucination(s.text)).strip()
     finally:
         try:
             os.remove(path)
