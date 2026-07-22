@@ -20,13 +20,21 @@ _models = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 if os.path.isdir(_models):
     os.environ.setdefault("HF_HOME", _models)
 
-# --- make bundled NVIDIA cuDNN/cuBLAS DLLs discoverable (Windows GPU) ---
+# --- make bundled NVIDIA CUDA DLLs discoverable (Windows GPU), then preload the
+# ones ctranslate2 opens by bare name — newer cuBLAS/cuDNN wheels aren't resolved
+# through the search path alone, so we load them into the process first. cuBLAS
+# needs the CUDA runtime (cudart), so cover every nvidia/*/bin, not just two. ---
+import ctypes  # noqa: E402
 for _root in site.getsitepackages() + [site.getusersitepackages()]:
-    for _sub in ("nvidia/cudnn/bin", "nvidia/cublas/bin"):
-        for _p in glob.glob(os.path.join(_root, _sub)):
-            if os.path.isdir(_p):
-                os.add_dll_directory(_p)
-                os.environ["PATH"] = _p + os.pathsep + os.environ["PATH"]
+    for _p in glob.glob(os.path.join(_root, "nvidia", "*", "bin")):
+        if os.path.isdir(_p):
+            os.add_dll_directory(_p)
+            os.environ["PATH"] = _p + os.pathsep + os.environ["PATH"]
+for _dll in ("cudart64_12.dll", "cublasLt64_12.dll", "cublas64_12.dll"):
+    try:
+        ctypes.WinDLL(_dll)
+    except OSError:
+        pass
 
 import ctranslate2  # noqa: E402
 from faster_whisper import WhisperModel  # noqa: E402

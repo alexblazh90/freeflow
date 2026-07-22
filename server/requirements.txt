@@ -5,7 +5,9 @@ fastapi==0.115.6
 uvicorn==0.34.0
 python-multipart==0.0.20
 
-# NVIDIA GPU runtime DLLs (cuDNN/cuBLAS). Harmless on CPU-only machines — the
-# server just falls back to CPU. Remove these two lines for a pure-CPU install.
+# NVIDIA GPU runtime DLLs (cuDNN/cuBLAS + the CUDA runtime cuBLAS depends on).
+# Harmless on CPU-only machines — the server just falls back to CPU. Remove
+# these lines for a pure-CPU install.
 nvidia-cublas-cu12
 nvidia-cudnn-cu12
+nvidia-cuda-runtime-cu12
