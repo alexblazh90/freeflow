@@ -440,7 +440,7 @@ function keycaps(combo, muted){
 }
 
 // dialog rows: ptt (hold), hf (toggle), cancel (fixed = Esc)
-let capSlot=null, capDown=new Map();
+let capSlot=null, capDown=new Map(), capHeld=new Set();
 function renderScRows(){
   const rows=[
     {slot:'ptt', title:'Зажать и говорить', desc:'Держишь клавишу — идёт запись, отпустил — стоп.', combo:sc.ptt},
@@ -460,12 +460,12 @@ function renderScRows(){
   } else w.innerHTML='';
 }
 function startCap(slot){
-  capSlot=slot; capDown.clear(); renderScRows();
+  capSlot=slot; capDown.clear(); capHeld.clear(); renderScRows();
   window.addEventListener('keydown',onCap,true);
   window.addEventListener('keyup',onCapUp,true);
 }
 function stopCap(){
-  capSlot=null;
+  capSlot=null; capHeld.clear();
   window.removeEventListener('keydown',onCap,true);
   window.removeEventListener('keyup',onCapUp,true);
 }
@@ -473,11 +473,14 @@ function onCap(e){
   e.preventDefault(); e.stopPropagation();
   if(e.code==='Escape'){ stopCap(); renderScRows(); return; }
   const t=codeToToken(e.code);
-  if(t && !capDown.has(e.code)) capDown.set(e.code,t);
+  if(t){ if(!capDown.has(e.code)) capDown.set(e.code,t); capHeld.add(e.code); }
 }
 function onCapUp(e){
   e.preventDefault(); e.stopPropagation();
-  if(capSlot && capDown.size>0) finalizeCap();
+  capHeld.delete(e.code);
+  // commit only once every pressed key is released, so a full combo like
+  // Ctrl+Alt+Space can be entered before it records (not at the first 2 keys)
+  if(capSlot && capDown.size>0 && capHeld.size===0) finalizeCap();
 }
 function finalizeCap(){
   const items=[...capDown.values()];
