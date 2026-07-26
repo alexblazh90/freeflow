@@ -10,6 +10,7 @@ the DLL search path before importing the model — done first, below.
 """
 import glob
 import os
+import re
 import site
 import tempfile
 
@@ -20,11 +21,11 @@ _models = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 if os.path.isdir(_models):
     os.environ.setdefault("HF_HOME", _models)
 
-# --- make bundled NVIDIA CUDA DLLs discoverable (Windows GPU), then preload the
-# ones ctranslate2 opens by bare name — newer cuBLAS/cuDNN wheels aren't resolved
-# through the search path alone, so we load them into the process first. cuBLAS
-# needs the CUDA runtime (cudart), so cover every nvidia/*/bin, not just two. ---
-import ctypes  # noqa: E402
+# --- make bundled NVIDIA CUDA DLLs discoverable (Windows GPU), then preload
+# the ones ctranslate2 opens by bare name — newer cuBLAS/cuDNN wheels aren't
+# resolved through the search path alone, so we load them into the process
+# first (needs cudart too) to keep GPU transcription working ---
+import ctypes as _ctypes  # noqa: E402
 for _root in site.getsitepackages() + [site.getusersitepackages()]:
     for _p in glob.glob(os.path.join(_root, "nvidia", "*", "bin")):
         if os.path.isdir(_p):
@@ -32,7 +33,7 @@ for _root in site.getsitepackages() + [site.getusersitepackages()]:
             os.environ["PATH"] = _p + os.pathsep + os.environ["PATH"]
 for _dll in ("cudart64_12.dll", "cublasLt64_12.dll", "cublas64_12.dll"):
     try:
-        ctypes.WinDLL(_dll)
+        _ctypes.WinDLL(_dll)
     except OSError:
         pass
 
@@ -96,6 +97,61 @@ except Exception as e:  # noqa: BLE001
         STATUS["error"] = str(e)
         print(f"[freeflow-whisper] MODEL LOAD FAILED: {e}", flush=True)
 
+# --- hallucination guard ---
+# Whisper picked these up from YouTube subtitles and emits them over music or
+# room noise once speech has stopped — the "спасибо / субтитры сделал …" tail.
+# Real dictation never looks like this, so such segments are dropped instead of
+# being pasted into the user's text.
+JUNK_ANYWHERE = (
+    "субтитры сделал",
+    "субтитры создал",
+    "субтитры создавал",
+    "субтитры подготовил",
+    "редактор субтитров",
+    "субтитры и перевод",
+    "dimatorzok",
+    "спасибо за просмотр",
+    "подписывайтесь на канал",
+    "ставьте лайк",
+    "subtitles by",
+    "thanks for watching",
+    "amara org",
+)
+# Short polite tails — junk only when they are the whole result, or the trailing
+# segment the model produced where it heard no speech.
+JUNK_TAIL = (
+    "спасибо",
+    "спасибо большое",
+    "спасибо за внимание",
+    "продолжение следует",
+    "музыка",
+    "аплодисменты",
+)
+
+
+def normalize(text: str) -> str:
+    return re.sub(r"[^a-zа-я0-9 ]+", " ", text.lower().replace("ё", "е")).strip()
+
+
+def keep_real_speech(segments) -> list:
+    """Drop hallucinated segments, keep everything the user actually said."""
+    segs = list(segments)
+    kept = []
+    for i, s in enumerate(segs):
+        norm = re.sub(r"\s+", " ", normalize(s.text))
+        if not norm:
+            continue
+        tail = i == len(segs) - 1
+        junk = any(j in norm for j in JUNK_ANYWHERE) or (
+            norm in JUNK_TAIL and (len(segs) == 1 or (tail and s.no_speech_prob > 0.5))
+        )
+        if junk:
+            print(f"[freeflow-whisper] dropped hallucination: {s.text.strip()!r}", flush=True)
+            continue
+        kept.append(s)
+    return kept
+
+
 app = FastAPI(title="FreeFlow Whisper")
 
 # History + settings + dictionary dashboard at http://127.0.0.1:8123/
@@ -129,9 +185,12 @@ async def transcribe(
             path,
             language=None if language in ("", "auto") else language,
             beam_size=1,
-            vad_filter=True,  # Silero VAD trims silence, curbs hallucinations
+            temperature=0,                     # no random retries → nothing invented
+            condition_on_previous_text=False,  # don't let the model prime itself into loops
+            vad_filter=True,                   # Silero VAD trims silence, curbs hallucinations
+            vad_parameters={"min_silence_duration_ms": 400, "speech_pad_ms": 200},
         )
-        text = "".join(s.text for s in segments).strip()
+        text = "".join(s.text for s in keep_real_speech(segments)).strip()
     finally:
         try:
             os.remove(path)
