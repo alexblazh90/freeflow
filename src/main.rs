@@ -160,7 +160,7 @@ fn worker(rx: mpsc::Receiver<Cmd>) {
                 media::resume();
                 media::unmute_others();
                 session = None;
-                log::info!("запись отменена (Esc)");
+                log::info!("запись отменена");
                 island::set_state(island::READY);
             }
             Cmd::Switch(mode) => {
