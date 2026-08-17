@@ -12,7 +12,11 @@ import glob
 import os
 import re
 import site
+import subprocess
+import sys
 import tempfile
+import threading
+import time
 
 # --- keep model weights inside the install folder when the installer made one,
 # so the whole app is one self-contained directory (dev checkouts use the
@@ -55,39 +59,55 @@ MODEL_NAME, DEVICE = pick_model()
 COMPUTE_TYPE = "float16" if DEVICE == "cuda" else "int8"
 STATUS = {"state": "loading", "model": MODEL_NAME, "device": DEVICE, "error": None}
 MODEL = None
+PORT = os.environ.get("FF_PORT", "8123")
+LOG_PATH = os.path.join(
+    os.environ.get("APPDATA", os.path.dirname(os.path.abspath(__file__))), "freeflow", "server.log"
+)
 
-print(f"[freeflow-whisper] loading '{MODEL_NAME}' on {DEVICE} ({COMPUTE_TYPE}) …", flush=True)
-try:
-    MODEL = WhisperModel(MODEL_NAME, device=DEVICE, compute_type=COMPUTE_TYPE)
-    # Warm up so the first real dictation isn't slow.
+
+def log(msg: str) -> None:
+    print(f"[freeflow-whisper] {msg}", flush=True)
+    try:
+        os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
+        with open(LOG_PATH, "a", encoding="utf-8") as f:
+            f.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {msg}\n")
+    except OSError:
+        pass
+
+
+def load_model(name: str, device: str, compute: str) -> WhisperModel:
+    """Build the model and decode one second of silence, so a dead GPU context
+    surfaces here rather than on the user's next dictation."""
     import numpy as np
-    segs, _ = MODEL.transcribe(np.zeros(16000, dtype=np.float32), language="ru", beam_size=1)
+    m = WhisperModel(name, device=device, compute_type=compute)
+    segs, _ = m.transcribe(np.zeros(16000, dtype=np.float32), language="ru", beam_size=1)
     list(segs)
+    return m
+
+
+log(f"loading '{MODEL_NAME}' on {DEVICE} ({COMPUTE_TYPE}) …")
+try:
+    MODEL = load_model(MODEL_NAME, DEVICE, COMPUTE_TYPE)
     STATUS["state"] = "ready"
-    print("[freeflow-whisper] model ready", flush=True)
+    log("model ready")
 except Exception as e:  # noqa: BLE001
     # GPU path can fail on a machine without the NVIDIA runtime (or with a
     # broken driver) — fall back to the CPU instead of leaving FreeFlow dead.
     if DEVICE == "cuda":
-        print(f"[freeflow-whisper] GPU failed ({e}) — falling back to CPU", flush=True)
+        log(f"GPU failed ({e}) — falling back to CPU")
         try:
             MODEL_NAME = os.environ.get("FF_WHISPER_MODEL", "").strip() or "small"
             DEVICE, COMPUTE_TYPE = "cpu", "int8"
             STATUS.update(model=MODEL_NAME, device=DEVICE)
-            MODEL = WhisperModel(MODEL_NAME, device=DEVICE, compute_type=COMPUTE_TYPE)
-            import numpy as np
-            segs, _ = MODEL.transcribe(np.zeros(16000, dtype=np.float32), language="ru", beam_size=1)
-            list(segs)
+            MODEL = load_model(MODEL_NAME, DEVICE, COMPUTE_TYPE)
             STATUS["state"] = "ready"
-            print("[freeflow-whisper] model ready (CPU)", flush=True)
+            log("model ready (CPU)")
         except Exception as e2:  # noqa: BLE001
-            STATUS["state"] = "error"
-            STATUS["error"] = str(e2)
-            print(f"[freeflow-whisper] MODEL LOAD FAILED: {e2}", flush=True)
+            STATUS.update(state="error", error=str(e2))
+            log(f"MODEL LOAD FAILED: {e2}")
     else:
-        STATUS["state"] = "error"
-        STATUS["error"] = str(e)
-        print(f"[freeflow-whisper] MODEL LOAD FAILED: {e}", flush=True)
+        STATUS.update(state="error", error=str(e))
+        log(f"MODEL LOAD FAILED: {e}")
 
 app = FastAPI(title="FreeFlow Whisper")
 
@@ -100,6 +120,75 @@ app.include_router(dashboard_router)
 @app.get("/health")
 def health():
     return {"ok": STATUS["state"] == "ready", **STATUS}
+
+
+# One decode at a time: dictations and the self-check share a single model.
+MODEL_LOCK = threading.Lock()
+RESTARTING = False
+
+
+def reload_model() -> bool:
+    """Rebuild the model in place; False when the hardware itself is gone."""
+    global MODEL
+    try:
+        with MODEL_LOCK:
+            MODEL = load_model(MODEL_NAME, DEVICE, COMPUTE_TYPE)
+        log("model reloaded")
+        return True
+    except Exception as e:  # noqa: BLE001
+        log(f"model reload failed: {e}")
+        return False
+
+
+def restart_process() -> None:
+    """A CUDA context killed by a driver update or a suspend cannot be revived
+    inside the process that owns it — hand the port to a fresh server and quit.
+    The helper waits a few seconds so this process is gone (and the port free)
+    before the new uvicorn binds it."""
+    global RESTARTING
+    if RESTARTING:
+        return
+    RESTARTING = True
+    STATUS.update(state="restarting")
+    log("restarting server process")
+    cmd = (
+        f'ping -n 6 127.0.0.1 >nul & "{sys.executable}" -m uvicorn whisper_server:app '
+        f"--host 127.0.0.1 --port {PORT} --log-level warning"
+    )
+    # one command string, not a list: a list would escape the quotes cmd needs
+    subprocess.Popen(
+        f'cmd /c "{cmd}"',
+        cwd=os.path.dirname(os.path.abspath(__file__)),
+        creationflags=subprocess.DETACHED_PROCESS,  # survives our exit, no window
+    )
+    threading.Timer(1.5, lambda: os._exit(1)).start()  # let the pending reply flush
+
+
+SELF_CHECK_EVERY_S = int(os.environ.get("FF_SELF_CHECK_S", "600"))
+
+
+def self_check_loop() -> None:
+    """Decode silence every few minutes. This server stays up for weeks, so a
+    driver update or a suspend can break the GPU long before the next dictation —
+    catch it here and restart while nobody is waiting on a result."""
+    import numpy as np
+    while True:
+        time.sleep(SELF_CHECK_EVERY_S)
+        if MODEL is None or STATUS["state"] != "ready":
+            continue
+        try:
+            with MODEL_LOCK:
+                segs, _ = MODEL.transcribe(
+                    np.zeros(16000, dtype=np.float32), language="ru", beam_size=1
+                )
+                list(segs)
+        except Exception as e:  # noqa: BLE001
+            log(f"self-check failed: {e}")
+            if not reload_model():
+                restart_process()
+
+
+threading.Thread(target=self_check_loop, daemon=True).start()
 
 
 # Whisper was trained on YouTube subtitles, so on silence or noise it emits the
@@ -136,6 +225,23 @@ def is_hallucination(text: str) -> bool:
     return norm in HALLUCINATIONS
 
 
+def run_transcribe(path: str, language: str) -> str:
+    with MODEL_LOCK:
+        segments, _ = MODEL.transcribe(
+            path,
+            language=None if language in ("", "auto") else language,
+            beam_size=1,
+            # default temperature fallback ladder: lets the model retry a bad/ambiguous
+            # decode at a higher temperature instead of committing to one greedy guess
+            condition_on_previous_text=True,
+            no_speech_threshold=0.6,
+            log_prob_threshold=-1.0,
+            vad_filter=True,  # Silero VAD trims silence, curbs hallucinations
+            vad_parameters={"min_silence_duration_ms": 500},
+        )
+        return "".join(s.text for s in segments if not is_hallucination(s.text)).strip()
+
+
 @app.post("/v1/audio/transcriptions")
 async def transcribe(
     file: UploadFile = File(...),
@@ -152,19 +258,22 @@ async def transcribe(
         tmp.write(data)
         path = tmp.name
     try:
-        segments, _ = MODEL.transcribe(
-            path,
-            language=None if language in ("", "auto") else language,
-            beam_size=1,
-            # default temperature fallback ladder: lets the model retry a bad/ambiguous
-            # decode at a higher temperature instead of committing to one greedy guess
-            condition_on_previous_text=True,
-            no_speech_threshold=0.6,
-            log_prob_threshold=-1.0,
-            vad_filter=True,  # Silero VAD trims silence, curbs hallucinations
-            vad_parameters={"min_silence_duration_ms": 500},
-        )
-        text = "".join(s.text for s in segments if not is_hallucination(s.text)).strip()
+        try:
+            text = run_transcribe(path, language)
+        except Exception as e:  # noqa: BLE001
+            # Either the GPU died under us or this one file is bad — a successful
+            # reload tells the two apart.
+            log(f"transcription failed: {e}")
+            if not reload_model():
+                restart_process()
+                return JSONResponse(
+                    {"error": "recognition backend lost, server restarting"}, status_code=503
+                )
+            try:
+                text = run_transcribe(path, language)
+            except Exception as e2:  # noqa: BLE001
+                log(f"retry failed too: {e2}")
+                return JSONResponse({"error": str(e2)}, status_code=500)
     finally:
         try:
             os.remove(path)
