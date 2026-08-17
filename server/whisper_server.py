@@ -156,9 +156,9 @@ async def transcribe(
             path,
             language=None if language in ("", "auto") else language,
             beam_size=1,
-            temperature=0,
-            # don't let an earlier segment prime the next one into subtitle-speak
-            condition_on_previous_text=False,
+            # default temperature fallback ladder: lets the model retry a bad/ambiguous
+            # decode at a higher temperature instead of committing to one greedy guess
+            condition_on_previous_text=True,
             no_speech_threshold=0.6,
             log_prob_threshold=-1.0,
             vad_filter=True,  # Silero VAD trims silence, curbs hallucinations

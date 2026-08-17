@@ -5,6 +5,9 @@ use std::sync::Mutex;
 
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    RegisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, SetWindowsHookExW, HHOOK, KBDLLHOOKSTRUCT, WH_KEYBOARD_LL, WM_KEYDOWN,
     WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
@@ -27,6 +30,8 @@ pub enum Cmd {
     // key completes the longer chord the recording is handed over to it —
     // Switch just updates the island/mode, the recording itself continues.
     Switch(Mode),
+    // Instant action, unrelated to recording — resume music in the browser.
+    PlayMusic,
 }
 
 const VK_ESCAPE: u32 = 0x1B;
@@ -95,6 +100,55 @@ pub fn island_cancel() {
     OWNER.store(-1, Ordering::SeqCst);
     SUPPRESS_UNTIL_RELEASE.store(true, Ordering::SeqCst);
     emit(Cmd::Cancel);
+}
+
+/// id passed to RegisterHotKey for the "play music" action (unrelated to recording).
+pub const PLAY_MUSIC_HOTKEY_ID: i32 = 1;
+
+/// Parse "Ctrl+F8" into (modifiers, vk) for RegisterHotKey — a single-key global
+/// hotkey, unlike the chord-based bindings above which drive the recording hook.
+fn parse_action_hotkey(s: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
+    let mut mods = MOD_NOREPEAT;
+    let mut vk = None;
+    for tok in s.split('+') {
+        match tok.trim().to_ascii_lowercase().as_str() {
+            "ctrl" | "control" | "rightctrl" | "rctrl" | "leftctrl" | "lctrl" => mods |= MOD_CONTROL,
+            "alt" | "rightalt" | "ralt" | "leftalt" | "lalt" => mods |= MOD_ALT,
+            "shift" | "rightshift" | "rshift" | "leftshift" | "lshift" => mods |= MOD_SHIFT,
+            "win" | "meta" => mods |= MOD_WIN,
+            "space" => vk = Some(0x20),
+            "tab" => vk = Some(0x09),
+            "f1" => vk = Some(0x70), "f2" => vk = Some(0x71),
+            "f3" => vk = Some(0x72), "f4" => vk = Some(0x73),
+            "f5" => vk = Some(0x74), "f6" => vk = Some(0x75),
+            "f7" => vk = Some(0x76), "f8" => vk = Some(0x77),
+            "f9" => vk = Some(0x78), "f10" => vk = Some(0x79),
+            "f11" => vk = Some(0x7A), "f12" => vk = Some(0x7B),
+            t => {
+                let mut ch = t.chars();
+                if let Some(c) = ch.next() {
+                    if ch.next().is_none() && c.is_ascii_alphanumeric() {
+                        vk = Some(c.to_ascii_uppercase() as u32);
+                    }
+                }
+            }
+        }
+    }
+    vk.map(|v| (mods, v))
+}
+
+/// Register a global hotkey for an instant action (not tied to recording). Must
+/// be called on the thread that runs the message loop — WM_HOTKEY arrives there.
+pub fn register_action_hotkey(combo: &str, id: i32) -> bool {
+    match parse_action_hotkey(combo) {
+        Some((mods, vk)) => unsafe { RegisterHotKey(None, id, mods, vk).is_ok() },
+        None => false,
+    }
+}
+
+/// Called from the message loop when WM_HOTKEY fires for PLAY_MUSIC_HOTKEY_ID.
+pub fn play_music_pressed() {
+    emit(Cmd::PlayMusic);
 }
 
 fn token_to_vks(tok: &str) -> Option<Req> {

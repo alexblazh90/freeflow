@@ -83,6 +83,10 @@ pub struct Shortcuts {
     /// Hands-free combo (press to start, press again to stop). Empty = unbound.
     #[serde(default)]
     pub hands_free: String,
+    /// Resume music in the browser (Chrome/Vivaldi) on demand, bypassing whatever
+    /// app Windows currently routes hardware media keys to. Empty = unbound.
+    #[serde(default)]
+    pub play_music: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

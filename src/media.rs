@@ -65,6 +65,40 @@ pub fn resume() {
     }
 }
 
+/// Resume music specifically in the browser (Chrome/Vivaldi), bypassing whatever
+/// session Windows currently routes hardware media keys to — a WhatsApp voice
+/// note grabs that routing even after it's done playing, leaving Play/Pause
+/// unable to reach the actual music. Bound to its own hotkey (see hotkey.rs).
+pub fn play_now() {
+    let hit = (|| -> windows::core::Result<bool> {
+        let mgr = Manager::RequestAsync()?.get()?;
+        let mut hit = false;
+        for s in mgr.GetSessions()? {
+            let app = s
+                .SourceAppUserModelId()
+                .map(|h| h.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            if app.contains("chrome") || app.contains("vivaldi") {
+                if let Ok(op) = s.TryPlayAsync() {
+                    if op.get().unwrap_or(false) {
+                        hit = true;
+                    }
+                }
+            }
+        }
+        Ok(hit)
+    })()
+    .unwrap_or_else(|e| {
+        log::warn!("не удалось включить музыку: {e}");
+        false
+    });
+    if hit {
+        log::info!("музыка включена по горячей клавише");
+    } else {
+        log::warn!("не нашёл сессию браузера с музыкой (Chrome/Vivaldi)");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -28,7 +28,7 @@ use windows::core::w;
 use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, FALSE};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetMessageW, TranslateMessage, MSG,
+    DispatchMessageW, GetMessageW, TranslateMessage, MSG, WM_HOTKEY,
 };
 
 /// Refuse to start a second copy — two keyboard hooks would double every paste.
@@ -81,6 +81,15 @@ fn main() {
         .join(", ");
     log::info!("FreeFlow запущен. Клавиши: {desc}");
 
+    let play_music_combo = cfg.shortcuts.play_music.trim().to_string();
+    if !play_music_combo.is_empty() {
+        if hotkey::register_action_hotkey(&play_music_combo, hotkey::PLAY_MUSIC_HOTKEY_ID) {
+            log::info!("клавиша \"включить музыку\": {play_music_combo}");
+        } else {
+            log::warn!("не удалось назначить клавишу \"включить музыку\" ({play_music_combo}) — занята другой программой?");
+        }
+    }
+
     // Make sure the transcription server is up, without blocking startup.
     {
         let c = cfg.clone();
@@ -100,6 +109,9 @@ fn main() {
             let r = GetMessageW(&mut msg, None, 0, 0);
             if r.0 == 0 || r.0 == -1 {
                 break;
+            }
+            if msg.message == WM_HOTKEY && msg.wParam.0 as i32 == hotkey::PLAY_MUSIC_HOTKEY_ID {
+                hotkey::play_music_pressed();
             }
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
@@ -152,6 +164,9 @@ fn worker(rx: mpsc::Receiver<Cmd>) {
                 session = None;
                 log::info!("запись отменена (Esc)");
                 island::set_state(island::READY);
+            }
+            Cmd::PlayMusic => {
+                media::play_now();
             }
             Cmd::Switch(mode) => {
                 // A longer chord completed on top of the owning shorter one —
