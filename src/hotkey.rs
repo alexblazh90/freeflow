@@ -197,6 +197,12 @@ fn satisfied(hotkey: &[Req], pressed: &HashSet<u32>) -> bool {
     !hotkey.is_empty() && hotkey.iter().all(|r| r.iter().any(|vk| pressed.contains(vk)))
 }
 
+/// Is this key part of any shortcut? Keys that aren't mean the user is doing
+/// something else with the same modifiers (Ctrl+Alt+→ in an editor).
+fn belongs_to_a_shortcut(bindings: &[Binding], vk: u32) -> bool {
+    bindings.iter().any(|b| b.reqs.iter().any(|r| r.contains(&vk)))
+}
+
 unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
         let kb = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
@@ -241,12 +247,37 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
                 return CallNextHookEx(HHOOK(std::ptr::null_mut()), code, wparam, lparam);
             }
 
+            // A key that belongs to no shortcut turns the chord into someone
+            // else's shortcut (Ctrl+Alt+→ in an editor, Ctrl+Alt+T in a
+            // terminal): throw away the recording the shorter chord just
+            // started, and stay quiet until the whole chord is released.
+            if is_down && !belongs_to_a_shortcut(&bindings, vk) {
+                if ACTIVE_REC.load(Ordering::SeqCst) && OWNER.load(Ordering::SeqCst) >= 0 {
+                    ACTIVE_REC.store(false, Ordering::SeqCst);
+                    OWNER.store(-1, Ordering::SeqCst);
+                    SUPPRESS_UNTIL_RELEASE.store(true, Ordering::SeqCst);
+                    for b in bindings.iter_mut() {
+                        b.active = satisfied(&b.reqs, pressed);
+                    }
+                    emit(Cmd::Cancel);
+                }
+                return CallNextHookEx(HHOOK(std::ptr::null_mut()), code, wparam, lparam);
+            }
+            // Same idea before the fact: don't start while an unrelated key is
+            // already held down.
+            let unrelated_held = pressed
+                .iter()
+                .any(|k| !belongs_to_a_shortcut(&bindings, *k));
+
             for i in 0..bindings.len() {
                 let sat = satisfied(&bindings[i].reqs, pressed);
                 let prev = bindings[i].active;
                 bindings[i].active = sat;
                 if sat && !prev {
                     // rising edge
+                    if unrelated_held {
+                        continue;
+                    }
                     if !ACTIVE_REC.load(Ordering::SeqCst) {
                         OWNER.store(i as i32, Ordering::SeqCst);
                         ACTIVE_REC.store(true, Ordering::SeqCst);

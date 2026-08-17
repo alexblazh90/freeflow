@@ -62,6 +62,9 @@ fn main() {
     let cfg = config::load();
     let bindings = cfg.bindings();
 
+    // A previous run may have died mid-recording with other apps muted.
+    media::restore_after_crash();
+
     let (tx, rx) = mpsc::channel::<Cmd>();
 
     // Worker: everything heavy runs here, off the hook thread.
@@ -136,6 +139,11 @@ fn worker(rx: mpsc::Receiver<Cmd>) {
         match cmd {
             Cmd::Begin(mode) => {
                 let cfg = config::load();
+                // Mute first (instant, works with any player), then record, then
+                // ask the media session to pause — that call is the slow one.
+                if cfg.pause_media {
+                    media::mute_others();
+                }
                 match rec.start() {
                     Ok(()) => {
                         let app = foreground::active_process_name();
@@ -152,6 +160,7 @@ fn worker(rx: mpsc::Receiver<Cmd>) {
                     }
                     Err(e) => {
                         log::error!("не удалось начать запись: {e}");
+                        media::unmute_others();
                         sound::error(&cfg);
                         island::set_state(island::ERROR);
                         session = None;
@@ -161,8 +170,9 @@ fn worker(rx: mpsc::Receiver<Cmd>) {
             Cmd::Cancel => {
                 let _ = rec.stop(); // discard, no transcription
                 media::resume();
+                media::unmute_others();
                 session = None;
-                log::info!("запись отменена (Esc)");
+                log::info!("запись отменена");
                 island::set_state(island::READY);
             }
             Cmd::PlayMusic => {
@@ -188,6 +198,7 @@ fn worker(rx: mpsc::Receiver<Cmd>) {
             Cmd::End => {
                 let stopped = rec.stop();
                 media::resume(); // music back on while we transcribe
+                media::unmute_others();
                 let Some(recording) = stopped else {
                     island::set_state(island::READY);
                     session = None;

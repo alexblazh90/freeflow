@@ -25,13 +25,21 @@ _models = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 if os.path.isdir(_models):
     os.environ.setdefault("HF_HOME", _models)
 
-# --- make bundled NVIDIA cuDNN/cuBLAS DLLs discoverable (Windows GPU) ---
+# --- make bundled NVIDIA CUDA DLLs discoverable (Windows GPU), then preload
+# the ones ctranslate2 opens by bare name — newer cuBLAS/cuDNN wheels aren't
+# resolved through the search path alone, so we load them into the process
+# first (needs cudart too) to keep GPU transcription working ---
+import ctypes as _ctypes  # noqa: E402
 for _root in site.getsitepackages() + [site.getusersitepackages()]:
-    for _sub in ("nvidia/cudnn/bin", "nvidia/cublas/bin"):
-        for _p in glob.glob(os.path.join(_root, _sub)):
-            if os.path.isdir(_p):
-                os.add_dll_directory(_p)
-                os.environ["PATH"] = _p + os.pathsep + os.environ["PATH"]
+    for _p in glob.glob(os.path.join(_root, "nvidia", "*", "bin")):
+        if os.path.isdir(_p):
+            os.add_dll_directory(_p)
+            os.environ["PATH"] = _p + os.pathsep + os.environ["PATH"]
+for _dll in ("cudart64_12.dll", "cublasLt64_12.dll", "cublas64_12.dll"):
+    try:
+        _ctypes.WinDLL(_dll)
+    except OSError:
+        pass
 
 import ctranslate2  # noqa: E402
 from faster_whisper import WhisperModel  # noqa: E402
@@ -108,6 +116,61 @@ except Exception as e:  # noqa: BLE001
     else:
         STATUS.update(state="error", error=str(e))
         log(f"MODEL LOAD FAILED: {e}")
+
+# --- hallucination guard ---
+# Whisper picked these up from YouTube subtitles and emits them over music or
+# room noise once speech has stopped — the "спасибо / субтитры сделал …" tail.
+# Real dictation never looks like this, so such segments are dropped instead of
+# being pasted into the user's text.
+JUNK_ANYWHERE = (
+    "субтитры сделал",
+    "субтитры создал",
+    "субтитры создавал",
+    "субтитры подготовил",
+    "редактор субтитров",
+    "субтитры и перевод",
+    "dimatorzok",
+    "спасибо за просмотр",
+    "подписывайтесь на канал",
+    "ставьте лайк",
+    "subtitles by",
+    "thanks for watching",
+    "amara org",
+)
+# Short polite tails — junk only when they are the whole result, or the trailing
+# segment the model produced where it heard no speech.
+JUNK_TAIL = (
+    "спасибо",
+    "спасибо большое",
+    "спасибо за внимание",
+    "продолжение следует",
+    "музыка",
+    "аплодисменты",
+)
+
+
+def normalize(text: str) -> str:
+    return re.sub(r"[^a-zа-я0-9 ]+", " ", text.lower().replace("ё", "е")).strip()
+
+
+def keep_real_speech(segments) -> list:
+    """Drop hallucinated segments, keep everything the user actually said."""
+    segs = list(segments)
+    kept = []
+    for i, s in enumerate(segs):
+        norm = re.sub(r"\s+", " ", normalize(s.text))
+        if not norm:
+            continue
+        tail = i == len(segs) - 1
+        junk = any(j in norm for j in JUNK_ANYWHERE) or (
+            norm in JUNK_TAIL and (len(segs) == 1 or (tail and s.no_speech_prob > 0.5))
+        )
+        if junk:
+            print(f"[freeflow-whisper] dropped hallucination: {s.text.strip()!r}", flush=True)
+            continue
+        kept.append(s)
+    return kept
+
 
 app = FastAPI(title="FreeFlow Whisper")
 
@@ -191,55 +254,18 @@ def self_check_loop() -> None:
 threading.Thread(target=self_check_loop, daemon=True).start()
 
 
-# Whisper was trained on YouTube subtitles, so on silence or noise it emits the
-# boilerplate that ends those videos. Drop such segments outright.
-HALLUCINATIONS = {
-    "спасибо за просмотр",
-    "спасибо за внимание",
-    "спасибо что смотрите",
-    "спасибо за просмотр видео",
-    "всем спасибо за просмотр",
-    "подписывайтесь на канал",
-    "подписывайся на канал",
-    "ставьте лайки и подписывайтесь на канал",
-    "не забудьте подписаться",
-    "продолжение следует",
-    "до новых встреч",
-    "до встречи в следующем видео",
-    "субтитры сделал dimatorzok",
-    "субтитры создавал dimatorzok",
-    "субтитры делал dimatorzok",
-    "редактор субтитров а синецкая корректор а кулакова",
-    "корректор а кулакова",
-    "thank you for watching",
-    "thanks for watching",
-    "subtitles by the amara org community",
-    "please subscribe",
-    "you",
-}
-
-
-def is_hallucination(text: str) -> bool:
-    norm = re.sub(r"[^\w\s]", " ", text.lower().replace("ё", "е"))
-    norm = " ".join(norm.split())
-    return norm in HALLUCINATIONS
-
-
 def run_transcribe(path: str, language: str) -> str:
     with MODEL_LOCK:
         segments, _ = MODEL.transcribe(
             path,
             language=None if language in ("", "auto") else language,
             beam_size=1,
-            # default temperature fallback ladder: lets the model retry a bad/ambiguous
-            # decode at a higher temperature instead of committing to one greedy guess
-            condition_on_previous_text=True,
-            no_speech_threshold=0.6,
-            log_prob_threshold=-1.0,
-            vad_filter=True,  # Silero VAD trims silence, curbs hallucinations
-            vad_parameters={"min_silence_duration_ms": 500},
+            temperature=0,                     # no random retries → nothing invented
+            condition_on_previous_text=False,  # don't let the model prime itself into loops
+            vad_filter=True,                   # Silero VAD trims silence, curbs hallucinations
+            vad_parameters={"min_silence_duration_ms": 400, "speech_pad_ms": 200},
         )
-        return "".join(s.text for s in segments if not is_hallucination(s.text)).strip()
+        return "".join(s.text for s in keep_real_speech(segments)).strip()
 
 
 @app.post("/v1/audio/transcriptions")

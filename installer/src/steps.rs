@@ -305,12 +305,18 @@ pub fn uninstall(dir: &Path, ui: std::sync::Arc<dyn Ui>) -> Result<(), String> {
 pub const UNINSTALL_STEPS: [&str; 3] = ["Останавливаю FreeFlow", "Убираю ярлыки", "Удаляю файлы"];
 
 const WARM_PY: &str = r#"# Downloads and warms the model the server will use.
-import glob, os, site, ctranslate2
+import glob, os, site, ctypes, ctranslate2
 for r in site.getsitepackages() + [site.getusersitepackages()]:
-    for s in ("nvidia/cudnn/bin", "nvidia/cublas/bin"):
-        for p in glob.glob(os.path.join(r, s)):
-            if os.path.isdir(p):
-                os.add_dll_directory(p)
+    for p in glob.glob(os.path.join(r, "nvidia", "*", "bin")):
+        if os.path.isdir(p):
+            os.add_dll_directory(p)
+# Preload the CUDA libs — newer cuBLAS/cuDNN aren't found by bare name via the
+# search path alone, and cuBLAS needs the CUDA runtime (cudart) alongside it.
+for _dll in ("cudart64_12.dll", "cublasLt64_12.dll", "cublas64_12.dll"):
+    try:
+        ctypes.WinDLL(_dll)
+    except OSError:
+        pass
 from faster_whisper import WhisperModel
 has = ctranslate2.get_cuda_device_count() > 0 and not os.environ.get("FF_FORCE_CPU")
 name = os.environ.get("FF_WHISPER_MODEL") or ("large-v3-turbo" if has else "small")
