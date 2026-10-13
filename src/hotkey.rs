@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::Mutex;
 
@@ -59,6 +59,12 @@ static PAUSED: AtomicBool = AtomicBool::new(false);
 // After an Esc-cancel / island-stop, ignore still-held chords until they're
 // fully released, otherwise the next key event would re-arm recording.
 static SUPPRESS_UNTIL_RELEASE: AtomicBool = AtomicBool::new(false);
+// Key-event tick when the in-flight recording started from a binding.
+static REC_START_TICK: AtomicU32 = AtomicU32::new(0);
+// An unrelated key only means "that was someone else's shortcut" right after
+// the chord fired; later on it's a slip of the finger and must not cost the
+// dictation.
+const FOREIGN_SHORTCUT_WINDOW_MS: u32 = 1000;
 
 /// Flip the global pause. Returns the new paused state. While paused the hotkey
 /// never starts a recording (used from the tray "Пауза" toggle).
@@ -251,8 +257,17 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
             // else's shortcut (Ctrl+Alt+→ in an editor, Ctrl+Alt+T in a
             // terminal): throw away the recording the shorter chord just
             // started, and stay quiet until the whole chord is released.
+            // Only while the owning chord is still held and the recording is
+            // fresh — otherwise the key just passes through, recording goes on.
             if is_down && !belongs_to_a_shortcut(&bindings, vk) {
-                if ACTIVE_REC.load(Ordering::SeqCst) && OWNER.load(Ordering::SeqCst) >= 0 {
+                let o = OWNER.load(Ordering::SeqCst);
+                let fresh = kb.time.wrapping_sub(REC_START_TICK.load(Ordering::SeqCst))
+                    < FOREIGN_SHORTCUT_WINDOW_MS;
+                if ACTIVE_REC.load(Ordering::SeqCst)
+                    && o >= 0
+                    && bindings[o as usize].active
+                    && fresh
+                {
                     ACTIVE_REC.store(false, Ordering::SeqCst);
                     OWNER.store(-1, Ordering::SeqCst);
                     SUPPRESS_UNTIL_RELEASE.store(true, Ordering::SeqCst);
@@ -280,6 +295,7 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
                     }
                     if !ACTIVE_REC.load(Ordering::SeqCst) {
                         OWNER.store(i as i32, Ordering::SeqCst);
+                        REC_START_TICK.store(kb.time, Ordering::SeqCst);
                         ACTIVE_REC.store(true, Ordering::SeqCst);
                         let mode = if bindings[i].toggle { Mode::Toggle } else { Mode::Hold };
                         emit(Cmd::Begin(mode));
