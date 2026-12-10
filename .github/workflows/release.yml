@@ -27,7 +27,15 @@ jobs:
         run: python -m unittest server/test_dashboard_update.py
 
       - name: Run Rust unit tests (app)
-        run: cargo test --locked
+        shell: bash
+        run: |
+          set +e
+          cargo test --locked 2>&1 | tee test-app.log
+          code=${PIPESTATUS[0]}
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=cargo test failed::$(grep -E '^(error|warning: unused)|panicked|FAILED|failed|-->' test-app.log | head -n 40 | tr '\n' '|' | cut -c1-3000)"
+          fi
+          exit $code
 
       - name: Build Windows installer
         shell: pwsh
