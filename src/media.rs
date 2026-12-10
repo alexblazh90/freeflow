@@ -293,6 +293,7 @@ mod tests {
     /// Read-only probe: per-app volumes must be listable, and every level must
     /// look like a volume (0..=1). Prints what is currently making sound.
     #[test]
+    #[ignore = "needs a real audio device (absent on CI)"]
     fn output_sessions_listable() {
         let sessions = output_sessions().unwrap();
         for (pid, volume, active) in &sessions {
