@@ -11,12 +11,13 @@
 // Rendered by island_render into a layered window (per-pixel alpha: transparent
 // margins are click-through). Draggable; position remembered between launches.
 use core::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicU8, AtomicU32, Ordering};
 
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromRect, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    GetMonitorInfoW, MonitorFromPoint, MonitorFromRect, MonitorFromWindow, HMONITOR, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -24,7 +25,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, GetCursorPos, GetWindowRect, LoadCursorW, RegisterClassW,
+    CreateWindowExW, DefWindowProcW, GetCursorPos, GetForegroundWindow, GetWindowRect, LoadCursorW,
+    RegisterClassW,
     SetTimer, SetWindowPos, ShowWindow, SystemParametersInfoW, HWND_TOPMOST, IDC_ARROW,
     SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOSIZE, SW_SHOWNOACTIVATE,
     SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_DPICHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP,
@@ -49,6 +51,8 @@ static STATE: AtomicU8 = AtomicU8::new(READY);
 static TICK: AtomicU32 = AtomicU32::new(0);
 static ERROR_AT: AtomicU32 = AtomicU32::new(0);
 static HOVER: AtomicBool = AtomicBool::new(false);
+// Monitor the island currently follows (HMONITOR as isize; 0 = unknown).
+static LAST_MON: AtomicIsize = AtomicIsize::new(0);
 
 // Mouse gesture state: distinguish a click (start/stop/cancel) from a drag.
 static MOUSE_DOWN: AtomicBool = AtomicBool::new(false);
@@ -64,6 +68,7 @@ const TIMER_MS: u32 = 16;
 const ERROR_TICKS: u32 = 2000 / TIMER_MS;
 const DRAG_SLOP: i32 = 4; // px of movement before a press becomes a drag
 const REASSERT_TICKS: u32 = 30; // ~480ms — re-clamp + re-topmost cadence
+const FOLLOW_TICKS: u32 = 8; // ~130ms — how fast the island notices a screen switch
 
 /// True when nothing is being recorded or transcribed right now.
 pub fn is_idle() -> bool {
@@ -337,6 +342,58 @@ fn monitor_bounds_near(rc: &RECT) -> RECT {
     wa
 }
 
+/// Bottom-centre of a monitor: centred horizontally, frame resting on the very
+/// bottom edge (the pill sits over the taskbar, like Wispr Flow).
+fn bottom_center(mon: &RECT, w: i32, h: i32) -> (i32, i32) {
+    (mon.left + (mon.right - mon.left - w) / 2, mon.bottom - h)
+}
+
+/// The island jumps only when the active screen really changed (and we already
+/// knew where it was), so a dragged position is kept while you stay on a screen.
+fn monitor_switch(last: isize, current: isize) -> bool {
+    last != 0 && last != current
+}
+
+/// Monitor of the focused window; falls back to the mouse cursor's monitor.
+fn active_monitor() -> HMONITOR {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if !fg.0.is_null() {
+            let m = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+            if !m.0.is_null() {
+                return m;
+            }
+        }
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST)
+    }
+}
+
+/// Move the island to the bottom-centre of whichever screen is active now.
+fn follow_active_monitor(hwnd: HWND) {
+    let mon = active_monitor();
+    let id = mon.0 as isize;
+    if id == 0 {
+        return;
+    }
+    let last = LAST_MON.swap(id, Ordering::Relaxed);
+    if !monitor_switch(last, id) {
+        return;
+    }
+    unsafe {
+        let mut mi =
+            MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(mon, &mut mi).as_bool() {
+            return;
+        }
+        let mut rc = RECT::default();
+        let _ = GetWindowRect(hwnd, &mut rc);
+        let (x, y) = bottom_center(&mi.rcMonitor, rc.right - rc.left, rc.bottom - rc.top);
+        let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+
 fn load_pos(w: i32, h: i32) -> Option<(i32, i32)> {
     let text = std::fs::read_to_string(pos_file()).ok()?;
     let mut it = text.split_whitespace();
@@ -423,6 +480,7 @@ pub fn create() {
         )
         .unwrap_or_default();
 
+        LAST_MON.store(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST).0 as isize, Ordering::Relaxed);
         let _ = SetTimer(hwnd, 1, TIMER_MS, None);
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         frame(hwnd);
@@ -536,6 +594,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             {
                 STATE.store(READY, Ordering::Relaxed);
             }
+            if t % FOLLOW_TICKS == 0 && !DRAGGING.load(Ordering::Relaxed) {
+                follow_active_monitor(hwnd);
+            }
             if t % REASSERT_TICKS == 0 && !DRAGGING.load(Ordering::Relaxed) {
                 reassert_topmost(hwnd);
             }
@@ -543,5 +604,36 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(l: i32, t: i32, r: i32, b: i32) -> RECT {
+        RECT { left: l, top: t, right: r, bottom: b }
+    }
+
+    #[test]
+    fn bottom_center_primary_monitor() {
+        assert_eq!(bottom_center(&rect(0, 0, 1920, 1080), 120, 44), (900, 1036));
+    }
+
+    #[test]
+    fn bottom_center_monitor_left_of_primary_has_negative_coords() {
+        assert_eq!(bottom_center(&rect(-1920, 0, 0, 1080), 120, 44), (-1020, 1036));
+    }
+
+    #[test]
+    fn bottom_center_monitor_above_primary() {
+        assert_eq!(bottom_center(&rect(0, -1080, 1920, 0), 120, 44), (900, -44));
+    }
+
+    #[test]
+    fn monitor_switch_only_on_real_change() {
+        assert!(!monitor_switch(0, 5)); // first sighting: just remember it
+        assert!(!monitor_switch(5, 5)); // same screen: keep dragged position
+        assert!(monitor_switch(5, 7)); // switched screen: jump
     }
 }
