@@ -9,6 +9,7 @@ $root = $PSScriptRoot
 Write-Host "FreeFlow installer build" -ForegroundColor Cyan
 
 # 1) app exe
+New-Item -ItemType Directory -Path "$root\dist" -Force | Out-Null
 if (-not $SkipApp) {
     Write-Host "  собираю freeflow.exe…"
     Push-Location $root

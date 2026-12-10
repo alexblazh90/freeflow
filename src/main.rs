@@ -16,6 +16,7 @@ mod panel;
 mod snippets;
 mod sound;
 mod tray;
+mod update;
 mod whisper;
 
 use std::fs::OpenOptions;
@@ -55,6 +56,19 @@ fn init_logging() {
 
 fn main() {
     init_logging();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--update-check") {
+        if !tray::notify_ipc(tray::WM_CHECK_UPDATE) {
+            let _ = update::check_sync();
+        }
+        return;
+    }
+    if args.iter().any(|a| a == "--update-install") {
+        if !tray::notify_ipc(tray::WM_INSTALL_UPDATE) {
+            update::install_sync();
+        }
+        return;
+    }
     if already_running() {
         log::info!("FreeFlow уже запущен — выходим");
         return;
@@ -104,6 +118,7 @@ fn main() {
     // Floating indicator + tray icon (share this thread's message loop).
     island::create();
     tray::create();
+    update::start_background_loop();
 
     // Low-level hook needs a message loop on this thread.
     unsafe {

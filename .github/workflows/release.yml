@@ -1,0 +1,44 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run Python unit tests
+        run: python -m unittest server/test_dashboard_update.py
+
+      - name: Run Rust unit tests (app)
+        run: cargo test --locked
+
+      - name: Build Windows installer
+        shell: pwsh
+        run: ./build-installer.ps1
+
+      - name: Run Rust unit tests (installer)
+        run: cargo test --manifest-path installer/Cargo.toml --locked
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/FreeFlow-Setup.exe
+          generate_release_notes: true

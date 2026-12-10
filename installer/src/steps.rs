@@ -62,6 +62,8 @@ pub fn install(dir: &Path, gpu: bool, ui: std::sync::Arc<dyn Ui>) -> Result<(), 
     // 1) unpack the app
     run_step(0, "");
     sys::stop_running(&log);
+    // Give Windows a moment to release file handles on freeflow.exe before unzipping.
+    std::thread::sleep(std::time::Duration::from_millis(500));
     let zip = tmp.join("payload.zip");
     std::fs::write(&zip, PAYLOAD).map_err(|e| format!("не могу записать во временную папку: {e}"))?;
     std::fs::create_dir_all(dir).map_err(|e| format!("не могу создать {}: {e}", dir.display()))?;

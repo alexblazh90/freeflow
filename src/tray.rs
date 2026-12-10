@@ -14,21 +14,28 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+    NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-    GetCursorPos, PostQuitMessage, RegisterClassW, SetForegroundWindow, TrackPopupMenu, HICON,
-    ICONINFO, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, TPM_BOTTOMALIGN, TPM_RIGHTBUTTON,
-    WM_APP, WM_COMMAND, WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW, WS_OVERLAPPED,
+    FindWindowW, GetCursorPos, PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow,
+    TrackPopupMenu, HICON, ICONINFO, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED,
+    TPM_BOTTOMALIGN, TPM_RIGHTBUTTON, WM_APP, WM_COMMAND, WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP,
+    WNDCLASSW, WS_OVERLAPPED,
 };
 
 const WM_TRAY: u32 = WM_APP + 1;
+pub const WM_CHECK_UPDATE: u32 = WM_APP + 2;
+pub const WM_INSTALL_UPDATE: u32 = WM_APP + 3;
+const WM_REFRESH_TIP: u32 = WM_APP + 4;
 const TRAY_UID: u32 = 1;
 const ID_OPEN: usize = 1;
 const ID_RESTART: usize = 2;
 const ID_EXIT: usize = 3;
 const ID_PAUSE: usize = 4;
+const ID_CHECK_UPDATE: usize = 5;
+const ID_INSTALL_UPDATE: usize = 6;
 
 static HWND_TRAY: AtomicIsize = AtomicIsize::new(0);
 
@@ -132,6 +139,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             LRESULT(0)
         }
+        WM_CHECK_UPDATE => {
+            crate::update::check_async();
+            LRESULT(0)
+        }
+        WM_INSTALL_UPDATE => {
+            crate::update::install_async();
+            LRESULT(0)
+        }
+        WM_REFRESH_TIP => {
+            update_tooltip(hwnd);
+            LRESULT(0)
+        }
         WM_COMMAND => {
             match wp.0 & 0xFFFF {
                 ID_OPEN => open_panel(),
@@ -139,6 +158,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 ID_PAUSE => {
                     crate::hotkey::toggle_paused();
                 }
+                ID_CHECK_UPDATE => crate::update::check_async(),
+                ID_INSTALL_UPDATE => crate::update::install_async(),
                 ID_EXIT => {
                     remove_icon();
                     PostQuitMessage(0);
@@ -160,9 +181,30 @@ unsafe fn show_menu(hwnd: HWND) {
         Ok(m) => m,
         Err(_) => return,
     };
+    let upd = crate::update::current_state();
+    match upd.status.as_str() {
+        "available" => {
+            if let Some(v) = upd.available_version.as_deref() {
+                let label: Vec<u16> = format!("Обновить до v{v}\0").encode_utf16().collect();
+                let _ = AppendMenuW(menu, MF_STRING, ID_INSTALL_UPDATE, PCWSTR(label.as_ptr()));
+                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            }
+        }
+        "checking" => {
+            let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, w!("Проверяю обновления…"));
+        }
+        "downloading" | "installing" => {
+            let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, w!("Обновляю FreeFlow…"));
+        }
+        _ => {}
+    }
+
     let _ = AppendMenuW(menu, MF_STRING, ID_OPEN, w!("Открыть панель"));
     let pause_flag = if crate::hotkey::is_paused() { MF_CHECKED } else { MF_UNCHECKED };
     let _ = AppendMenuW(menu, MF_STRING | pause_flag, ID_PAUSE, w!("Пауза"));
+    if upd.status != "available" && upd.status != "checking" && upd.status != "downloading" && upd.status != "installing" {
+        let _ = AppendMenuW(menu, MF_STRING, ID_CHECK_UPDATE, w!("Проверить обновления"));
+    }
     let _ = AppendMenuW(menu, MF_STRING, ID_RESTART, w!("Перезапустить"));
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
     let _ = AppendMenuW(menu, MF_STRING, ID_EXIT, w!("Выход"));
@@ -175,7 +217,48 @@ unsafe fn show_menu(hwnd: HWND) {
     let _ = DestroyMenu(menu);
 }
 
-fn remove_icon() {
+pub fn notify_ipc(msg: u32) -> bool {
+    unsafe {
+        if let Ok(hwnd) = FindWindowW(w!("FreeFlowTray"), PCWSTR::null()) {
+            if !hwnd.0.is_null() {
+                let _ = PostMessageW(hwnd, msg, WPARAM(0), LPARAM(0));
+                return true;
+            }
+        }
+    }
+    false
+}
+
+pub fn refresh_tip() {
+    let h = HWND_TRAY.load(Ordering::Relaxed);
+    if h == 0 {
+        return;
+    }
+    unsafe {
+        let _ = PostMessageW(HWND(h as *mut c_void), WM_REFRESH_TIP, WPARAM(0), LPARAM(0));
+    }
+}
+
+unsafe fn update_tooltip(hwnd: HWND) {
+    let upd = crate::update::current_state();
+    let text = match (upd.status.as_str(), upd.available_version.as_deref()) {
+        ("available", Some(v)) => format!("FreeFlow — есть обновление v{v}"),
+        ("downloading", _) | ("installing", _) => "FreeFlow — обновляюсь…".to_string(),
+        _ => format!("FreeFlow v{}", crate::update::CURRENT_VERSION),
+    };
+    let mut nid = NOTIFYICONDATAW {
+        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: TRAY_UID,
+        uFlags: NIF_TIP,
+        ..Default::default()
+    };
+    let tip: Vec<u16> = text.encode_utf16().take(nid.szTip.len() - 1).collect();
+    nid.szTip[..tip.len()].copy_from_slice(&tip);
+    let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
+}
+
+pub fn remove_icon() {
     let h = HWND_TRAY.load(Ordering::Relaxed);
     if h == 0 {
         return;

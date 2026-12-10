@@ -166,7 +166,10 @@
     <button data-page="system"><span class="ico">🖥</span> Система</button>
     <button data-page="vibe"><span class="ico">#</span> Код</button>
   </nav>
-  <div class="side-foot" id="sideStatus"></div>
+  <div class="side-foot">
+    <button id="sideUpdate" class="btn accent sm" style="display:none;width:100%;margin-bottom:8px" onclick="openUpdateSettings()"></button>
+    <div id="sideStatus"></div>
+  </div>
 </aside>
 
 <main>
@@ -291,6 +294,17 @@
       </div>
     </div>
 
+    <div class="subhead">Обновления</div>
+    <div class="card">
+      <div class="set">
+        <div class="lbl"><b id="updTitle">FreeFlow</b><div class="desc" id="updDesc">Проверка обновлений на GitHub…</div></div>
+        <div class="ctl">
+          <button type="button" class="btn sm" id="updCheckBtn" onclick="checkUpdates()">Проверить</button>
+          <button type="button" class="btn accent sm" id="updInstallBtn" style="display:none" onclick="installUpdate()">Обновить сейчас</button>
+        </div>
+      </div>
+    </div>
+
     <div class="card" style="padding:14px 18px">
       <div class="whisper" id="whisperStatus"><span class="badge"></span> Распознавалка: …</div>
     </div>
@@ -366,8 +380,9 @@ function showPage(p){
   hideAll(); $('#'+p).style.display='block';
   document.querySelectorAll('#navSettings button[data-page]').forEach(x=>x.classList.toggle('active',x.dataset.page===p));
 }
-function enterSettings(){ $('#navApp').style.display='none'; $('#navSettings').style.display='flex'; showPage('general'); }
+function enterSettings(page){ $('#navApp').style.display='none'; $('#navSettings').style.display='flex'; showPage(page||'general'); }
 function exitSettings(){ $('#navSettings').style.display='none'; $('#navApp').style.display='flex'; showTab('home'); }
+function openUpdateSettings(){ enterSettings('system'); }
 
 function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),1600);}
 function esc(s){return (s||'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));}
@@ -595,6 +610,70 @@ async function testSound(which){
 }
 async function restartApp(){ await fetch('/api/restart',{method:'POST'}); toast('Перезапускаю…'); setTimeout(loadWhisperStatus,2500); }
 
+// ── auto-update ──
+let _updTimer = null;
+function renderUpdate(u){
+  const cur = u.current_version ? 'v'+u.current_version : '';
+  const st = u.status || 'idle';
+  const title = $('#updTitle'), desc = $('#updDesc'), chk = $('#updCheckBtn'), inst = $('#updInstallBtn'), side = $('#sideUpdate');
+  if(title) title.textContent = cur ? `FreeFlow ${cur}` : 'FreeFlow';
+  if(side){
+    if(st==='available' && u.available_version){ side.textContent = `Доступна v${u.available_version} — обновить`; side.style.display='block'; }
+    else { side.style.display='none'; }
+  }
+  if(!desc || !chk || !inst) return;
+  chk.disabled = (st==='checking' || st==='downloading' || st==='installing');
+  inst.disabled = (st==='downloading' || st==='installing');
+  if(st==='available' && u.available_version){
+    desc.textContent = `Вышла версия v${u.available_version}. Настройки и история сохранятся.`;
+    inst.textContent = `Обновить до v${u.available_version}`;
+    inst.style.display = 'inline-block';
+  } else if(st==='checking'){
+    desc.textContent = 'Проверяю обновления…';
+    inst.style.display = 'none';
+  } else if(st==='downloading'){
+    desc.textContent = `Скачиваю v${u.available_version||''}…`;
+    inst.style.display = 'none';
+  } else if(st==='installing'){
+    desc.textContent = 'Устанавливаю обновление и перезапускаю…';
+    inst.style.display = 'none';
+  } else if(st==='up_to_date'){
+    desc.textContent = 'Установлена самая свежая версия.';
+    inst.style.display = 'none';
+  } else if(st==='error'){
+    desc.textContent = `Ошибка: ${u.error||'не удалось проверить'}`;
+    inst.style.display = 'none';
+  } else {
+    desc.textContent = 'Автоматически проверяется при запуске.';
+    inst.style.display = 'none';
+  }
+  const active = (st==='checking' || st==='downloading' || st==='installing');
+  if(active && !_updTimer){ _updTimer = setInterval(()=>loadUpdateStatus(true), 1200); }
+  else if(!active && _updTimer){ clearInterval(_updTimer); _updTimer = null; }
+}
+async function loadUpdateStatus(waitReconnect){
+  try{
+    const u = await (await fetch('/api/update')).json();
+    renderUpdate(u);
+  }catch(e){
+    if(waitReconnect){
+      const d = $('#updDesc');
+      if(d) d.textContent = 'Перезапускаюсь с новой версией…';
+      setTimeout(()=>location.reload(), 4000);
+    }
+  }
+}
+async function checkUpdates(){
+  renderUpdate({current_version: ($('#updTitle').textContent||'').replace(/^FreeFlow v?/,''), status:'checking'});
+  await fetch('/api/update/check',{method:'POST'});
+  setTimeout(()=>loadUpdateStatus(false), 600);
+}
+async function installUpdate(){
+  renderUpdate({current_version: ($('#updTitle').textContent||'').replace(/^FreeFlow v?/,''), status:'downloading'});
+  await fetch('/api/update/install',{method:'POST'});
+  setTimeout(()=>loadUpdateStatus(true), 800);
+}
+
 // ── dictionary ──
 function renderDict(){ $('#chips').innerHTML = dict.map((t,i)=>`<span class="chip">${esc(t)}<button onclick="rm(${i})">✕</button></span>`).join('') || '<span class="hint" style="margin:0">Пусто</span>'; }
 function addTerm(){const v=$('#newTerm').value.trim();if(v&&!dict.includes(v)){dict.push(v);$('#newTerm').value='';renderDict();}}
@@ -631,7 +710,7 @@ function addRule(){ const m=$('#apMatch').value.trim(); if(!m) return; const p=$
 function rmRule(i){ rules.splice(i,1); renderRules(); }
 async function saveRules(){ await fetch('/api/config',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({app_rules:rules})}); flash('appStatus'); }
 
-loadHistory(); loadConfig(); loadWhisperStatus();
+loadHistory(); loadConfig(); loadWhisperStatus(); loadUpdateStatus(false);
 </script>
 </body>
 </html>

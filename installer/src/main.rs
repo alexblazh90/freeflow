@@ -13,21 +13,22 @@ use std::sync::Arc;
 
 static BUSY: AtomicBool = AtomicBool::new(false);
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Mode {
     dir: PathBuf,
     uninstall: bool,
     silent: bool,
+    relaunch: bool,
 }
 
-fn parse_args() -> Mode {
-    let mut m = Mode { dir: steps::default_dir(), uninstall: false, silent: false };
-    let args: Vec<String> = std::env::args().skip(1).collect();
+fn parse_args_from(args: &[String], default_dir: PathBuf) -> Mode {
+    let mut m = Mode { dir: default_dir, uninstall: false, silent: false, relaunch: false };
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--uninstall" | "--uninstall-run" => m.uninstall = true,
             "--silent" => m.silent = true,
+            "--relaunch" => m.relaunch = true,
             "--dir" => {
                 if let Some(v) = args.get(i + 1) {
                     m.dir = PathBuf::from(v);
@@ -38,6 +39,12 @@ fn parse_args() -> Mode {
         }
         i += 1;
     }
+    m
+}
+
+fn parse_args() -> Mode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let m = parse_args_from(&args, steps::default_dir());
     // Uninstalling deletes the folder this exe lives in — run from a temp copy.
     if m.uninstall && !args.iter().any(|a| a == "--uninstall-run") {
         relaunch_from_temp(&m);
@@ -146,12 +153,33 @@ fn run_silent(m: &Mode) -> i32 {
     match res {
         Ok(()) => {
             println!("OK {}", m.dir.display());
+            if m.relaunch && !m.uninstall {
+                launch_app(&m.dir);
+            }
             0
         }
         Err(e) => {
             eprintln!("FAIL {e}");
             1
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_args_supports_silent_relaunch_and_dir() {
+        let args: Vec<String> = ["--silent", "--relaunch", "--dir", "C:\\FreeFlow"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let m = parse_args_from(&args, PathBuf::from("default"));
+        assert!(m.silent);
+        assert!(m.relaunch);
+        assert!(!m.uninstall);
+        assert_eq!(m.dir, PathBuf::from("C:\\FreeFlow"));
     }
 }
 

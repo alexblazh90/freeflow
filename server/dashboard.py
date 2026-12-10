@@ -225,3 +225,54 @@ def api_restart():
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "error": str(e)}
     return {"ok": True}
+
+
+def _app_version() -> str:
+    cargo = ROOT / "Cargo.toml"
+    if cargo.exists():
+        for line in cargo.read_text(encoding="utf-8", errors="ignore").splitlines():
+            s = line.strip()
+            if s.startswith("version") and "=" in s:
+                return s.split("=", 1)[1].strip().strip('"').strip("'")
+    return "1.1.0"
+
+
+def _trigger_freeflow(flag: str) -> dict:
+    exe = ROOT / "freeflow.exe"
+    if not exe.exists():
+        return {"ok": False, "error": "freeflow.exe не найден"}
+    try:
+        subprocess.Popen([str(exe), flag])
+        return {"ok": True}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": str(e)}
+
+
+@router.get("/api/update")
+def api_update_get():
+    state_path = CFG_DIR / "update_state.json"
+    if state_path.exists():
+        try:
+            data = json.loads(state_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and "status" in data:
+                return data
+        except Exception:
+            pass
+    return {
+        "current_version": _app_version(),
+        "status": "idle",
+        "available_version": None,
+        "download_url": None,
+        "error": None,
+        "checked_at": None,
+    }
+
+
+@router.post("/api/update/check")
+def api_update_check():
+    return _trigger_freeflow("--update-check")
+
+
+@router.post("/api/update/install")
+def api_update_install():
+    return _trigger_freeflow("--update-install")
