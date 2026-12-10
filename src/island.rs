@@ -65,6 +65,11 @@ const ERROR_TICKS: u32 = 2000 / TIMER_MS;
 const DRAG_SLOP: i32 = 4; // px of movement before a press becomes a drag
 const REASSERT_TICKS: u32 = 30; // ~480ms — re-clamp + re-topmost cadence
 
+/// True when nothing is being recorded or transcribed right now.
+pub fn is_idle() -> bool {
+    matches!(STATE.load(Ordering::Relaxed), READY | ERROR)
+}
+
 pub fn set_state(s: u8) {
     if s == ERROR {
         ERROR_AT.store(TICK.load(Ordering::Relaxed), Ordering::Relaxed);

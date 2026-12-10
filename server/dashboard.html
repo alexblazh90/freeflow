@@ -297,6 +297,10 @@
     <div class="subhead">Обновления</div>
     <div class="card">
       <div class="set">
+        <div class="lbl"><b>Обновлять автоматически</b><div class="desc">Новая версия ставится сама, когда FreeFlow свободен (не идёт запись).</div></div>
+        <div class="ctl"><label class="switch"><input type="checkbox" id="s_autoupd"><span class="track"></span></label></div>
+      </div>
+      <div class="set">
         <div class="lbl"><b id="updTitle">FreeFlow</b><div class="desc" id="updDesc">Проверка обновлений на GitHub…</div></div>
         <div class="ctl">
           <button type="button" class="btn sm" id="updCheckBtn" onclick="checkUpdates()">Проверить</button>
@@ -554,6 +558,7 @@ async function loadConfig(){
   $('#s_mode').value = (cfg.insert&&cfg.insert.mode)||'paste';
   $('#s_min').value = cfg.min_record_ms||350;
   $('#s_island').checked = cfg.show_island!==false;
+  $('#s_autoupd').checked = cfg.auto_update!==false;
   $('#s_llm').checked = !!(cfg.llm&&cfg.llm.enabled);
   $('#s_sounds').checked = cfg.sounds!==false;
   const packs = (await (await fetch('/api/sound-packs')).json()).packs||['default'];
@@ -577,7 +582,7 @@ async function saveGeneral(){
 }
 async function saveSystem(){
   await fetch('/api/config',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({
-    min_record_ms:parseInt($('#s_min').value)||350, show_island:$('#s_island').checked,
+    min_record_ms:parseInt($('#s_min').value)||350, show_island:$('#s_island').checked, auto_update:$('#s_autoupd').checked,
     sounds:$('#s_sounds').checked, sound_pack:$('#s_soundpack').value,
     llm:{enabled:$('#s_llm').checked, model:$('#s_llm_model').value},
   })});

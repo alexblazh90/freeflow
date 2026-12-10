@@ -51,6 +51,9 @@ pub struct Config {
     /// Any value > 0 keeps the mic open continuously (audio stays in RAM).
     #[serde(default)]
     pub pre_roll_ms: u64,
+    /// Install new versions automatically (only while idle). On by default.
+    #[serde(default = "d_true")]
+    pub auto_update: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -193,6 +196,7 @@ impl Default for Config {
             show_island: true,
             min_record_ms: d_min_record(),
             pre_roll_ms: 0,
+            auto_update: true,
         }
     }
 }

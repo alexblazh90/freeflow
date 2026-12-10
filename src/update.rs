@@ -175,14 +175,44 @@ fn fetch_latest_release() -> Result<(String, String), String> {
     parse_release_json(&body)
 }
 
+/// Auto-install only when the user allowed it, a new version is waiting, and
+/// FreeFlow is idle (not recording / transcribing) so a dictation is never cut.
+pub fn should_auto_install(enabled: bool, status: &str, idle: bool) -> bool {
+    enabled && idle && status == "available"
+}
+
 pub fn start_background_loop() {
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_secs(INITIAL_DELAY_SECS));
         loop {
-            let _ = check_sync();
+            let st = check_sync();
+            if st.status == "available" {
+                wait_idle_and_install();
+            }
             std::thread::sleep(Duration::from_secs(CHECK_INTERVAL_SECS));
         }
     });
+}
+
+/// Poll until FreeFlow is idle, then install. Re-reads the setting each time so
+/// switching auto-update off in config.json takes effect without a restart.
+fn wait_idle_and_install() {
+    for _ in 0..(CHECK_INTERVAL_SECS / 5) {
+        let enabled = crate::config::load().auto_update;
+        if !enabled {
+            return;
+        }
+        let status = current_state().status;
+        if should_auto_install(enabled, &status, crate::island::is_idle()) {
+            log::info!("автообновление: FreeFlow свободен, ставлю новую версию");
+            install_sync();
+            return;
+        }
+        if status != "available" {
+            return;
+        }
+        std::thread::sleep(Duration::from_secs(5));
+    }
 }
 
 pub fn check_async() {
@@ -383,6 +413,16 @@ mod tests {
 
         let no_exe = r#"{"tag_name":"v1.2.0","draft":false,"assets":[]}"#;
         assert!(parse_release_json(no_exe).is_err());
+    }
+
+    #[test]
+    fn should_auto_install_only_when_enabled_available_and_idle() {
+        assert!(should_auto_install(true, "available", true));
+        assert!(!should_auto_install(false, "available", true)); // switched off
+        assert!(!should_auto_install(true, "available", false)); // user is dictating
+        assert!(!should_auto_install(true, "up_to_date", true));
+        assert!(!should_auto_install(true, "error", true));
+        assert!(!should_auto_install(true, "downloading", true)); // already running
     }
 
     #[test]
