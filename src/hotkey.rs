@@ -6,7 +6,8 @@ use std::sync::Mutex;
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    RegisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
+    GetAsyncKeyState, RegisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
+    MOD_SHIFT, MOD_WIN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, SetWindowsHookExW, HHOOK, KBDLLHOOKSTRUCT, WH_KEYBOARD_LL, WM_KEYDOWN,
@@ -209,6 +210,22 @@ fn belongs_to_a_shortcut(bindings: &[Binding], vk: u32) -> bool {
     bindings.iter().any(|b| b.reqs.iter().any(|r| r.contains(&vk)))
 }
 
+/// Remove keys from `pressed` that the OS reports are no longer held down.
+/// WH_KEYBOARD_LL can miss WM_KEYUP across focus jumps, UAC, lock/sleep, etc.;
+/// without pruning, a ghost key stays in `pressed` forever and disables all
+/// shortcuts (either via `unrelated_held` or `SUPPRESS_UNTIL_RELEASE`).
+fn prune_released_keys(
+    pressed: &mut HashSet<u32>,
+    keep_vk: Option<u32>,
+    mut is_down: impl FnMut(u32) -> bool,
+) {
+    pressed.retain(|&k| Some(k) == keep_vk || is_down(k));
+}
+
+fn is_key_physically_down(vk: u32) -> bool {
+    unsafe { (GetAsyncKeyState(vk as i32) as u16 & 0x8000) != 0 }
+}
+
 unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
         let kb = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
@@ -235,8 +252,10 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
             let pressed = pg.get_or_insert_with(HashSet::new);
             if is_down {
                 pressed.insert(vk);
+                prune_released_keys(pressed, Some(vk), is_key_physically_down);
             } else {
                 pressed.remove(&vk);
+                prune_released_keys(pressed, None, is_key_physically_down);
             }
             let mut bindings = BINDINGS.lock().unwrap();
 
@@ -394,5 +413,46 @@ pub fn install(bindings: &[(String, bool)], tx: Sender<Cmd>) -> windows::core::R
     unsafe {
         let hmod = GetModuleHandleW(None)?;
         SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook_proc), hmod, 0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prunes_ghost_unrelated_key_so_shortcuts_recover() {
+        let bindings = vec![
+            Binding { reqs: parse_hotkey("LeftCtrl+LeftAlt"), toggle: false, active: false },
+            Binding { reqs: parse_hotkey("Ctrl+Alt+Space"), toggle: true, active: false },
+        ];
+        let mut pressed: HashSet<u32> = [0x54, 0xA2, 0xA4].into_iter().collect(); // T (ghost), LCtrl, LAlt
+        let os_down: HashSet<u32> = [0xA2].into_iter().collect(); // OS reports only LCtrl down
+
+        prune_released_keys(&mut pressed, Some(0xA4), |vk| os_down.contains(&vk));
+
+        assert!(!pressed.contains(&0x54), "ghost unrelated key must be removed");
+        assert!(pressed.contains(&0xA2), "physically held key must stay");
+        assert!(pressed.contains(&0xA4), "current keydown must stay even before OS updates state");
+        assert!(!pressed.iter().any(|k| !belongs_to_a_shortcut(&bindings, *k)));
+    }
+
+    #[test]
+    fn prunes_ghost_shortcut_keys_so_suppress_clears() {
+        let reqs = parse_hotkey("LeftCtrl+LeftAlt");
+        let mut pressed: HashSet<u32> = [0xA2, 0xA4].into_iter().collect(); // both missed KEYUP
+
+        prune_released_keys(&mut pressed, Some(0xA2), |_vk| false);
+
+        assert!(!satisfied(&reqs, &pressed), "stuck chord must clear on next key event");
+        assert!(pressed.contains(&0xA2), "keep_vk stays for the current press");
+        assert!(!pressed.contains(&0xA4), "ghost modifier must be dropped");
+    }
+
+    #[test]
+    fn prunes_all_released_keys_when_keep_vk_is_none() {
+        let mut pressed: HashSet<u32> = [0xA2, 0xA4, 0x20].into_iter().collect();
+        prune_released_keys(&mut pressed, None, |vk| vk == 0x20);
+        assert_eq!(pressed, [0x20].into_iter().collect());
     }
 }
